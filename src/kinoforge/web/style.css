@@ -85,7 +85,8 @@ iframe { border: 0; width: 100%; height: calc(100vh - 120px); background: var(--
 
 #status { display: flex; gap: 14px; padding: 4px 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--dim); font-size: 12px; }
 #jobs button { padding: 0 8px; font-size: 12px; }
-#toasts { position: fixed; right: 14px; bottom: 40px; display: grid; gap: 8px; z-index: 30; max-width: 420px; }
+#toasts { position: fixed; inset: auto 14px 40px auto; gap: 8px; max-width: 420px; margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible; }
+#toasts:popover-open { display: grid; }
 .toast { background: #55555a; padding: 9px 13px; border-radius: 6px; box-shadow: 0 6px 22px #0007; overflow-wrap: anywhere; }
 .toast.err { border-left: 4px solid var(--bad); }
 
@@ -107,3 +108,12 @@ progress { accent-color: var(--mark); width: 100%; }
   .split { grid-template-columns: 1fr; height: auto; }
 }
 @media (prefers-reduced-motion: no-preference) { .toast { animation: in .16s ease-out; } @keyframes in { from { transform: translateY(6px); opacity: 0; } } }
+.slide { display: grid; grid-template-columns: minmax(0, 1fr) 40px; gap: 8px; align-items: center; }
+.slide output { color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+.warn { color: #f0b35a; }
+.sounds { height: 38vh; overflow: auto; margin: 8px 0; background: var(--bed); border-radius: 4px; }
+.sound, .pack { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 7px 10px; }
+.sound p, .pack p { margin: 2px 0 0; }
+.sounds > p { padding: 10px; margin: 0; }
+dialog .row select { width: auto; }
+.sound .desc, .pack .desc { color: var(--dim); }

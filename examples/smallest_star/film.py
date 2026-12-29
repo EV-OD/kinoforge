@@ -389,7 +389,7 @@ def camera(name, start, keys, lens, focus=None, fstop=2.8):
     K.camera_cut(frame=int(start), camera=name)
 
 
-CG = {"M": dict(voice="Samantha", pitch=1.20, speed=.94), "T": dict(voice="Daniel", pitch=.84, speed=.90)}
+CG = {"M": dict(voice="Samantha", size=.83, speed=.94), "T": dict(voice="Daniel", size=1.19, speed=.90)}
 sec = lambda s: int(round(s * FPS))  # noqa: E731
 gz = float(land(.5, -1.1))
 marks = {}

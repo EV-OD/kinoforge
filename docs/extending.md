@@ -80,3 +80,19 @@ A preset is a list of tool calls with parameters. `null` marks a required one.
 - `operator_search` and `operator` cover all Blender operators.
 - `node_graph` builds shader, world, compositor and geometry node graphs from JSON.
 - `editor_set` drives the editor: workspace, selection, shading, messages to the user.
+
+## Voice engines
+
+A plugin can add a voice engine. It then works in `voice_say`, `voice_cast`, `speak`, `perform` and the editor's Voice window.
+
+```python
+def register(api):
+    def say(text, out, voice, language, speed, style):
+        ...  # write a WAV to `out`
+        return {"voice": voice, "language": "en", "ipa": [("h", 0.0, 0.08), ("a", 0.08, 0.3)]}  # all optional; ipa gives exact lip sync
+
+    api.voice_engine("my-voices", label="My voices", say=say, ready=lambda: True, controls=["speed", "emotion"],
+                     voices=lambda: [{"name": "Ada", "language": "en-GB", "license": "CC0", "publish": True}])
+```
+
+`style` holds `emotion`, `strength`, `seed` and the styles listed in `voice_say`. List the ones you support in `controls`; the editor shows only those. `publish` is `True`, `False` or `None` (a person must read the licence).

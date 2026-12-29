@@ -75,6 +75,8 @@ def video_scene(source: str):
         s = bpy.data.scenes.get("Edit")
         if not s or not s.sequence_editor or not len(s.sequence_editor.strips):
             raise ToolError("The edit is empty")
+        if all(x.type == "SOUND" for x in s.sequence_editor.strips):
+            raise ToolError("The edit has only sound so far. Add a clip, picture or title first")
         return s, True
     s = bpy.context.scene if source == "scene" else find(bpy.data.scenes, source, "scene")
     if not s.camera:
@@ -339,9 +341,14 @@ def viewport(view: dict, path: str) -> None:
                     cd.angle_y = view["fov"]
                 tmp.matrix_world = Matrix(view["matrix"])
                 s.camera = tmp
+        black = None
+        if view.get("edit") and all(x.type == "SOUND" for x in s.sequence_editor.strips):  # sound only: Blender would look for a camera
+            black = s.sequence_editor.strips.new_effect(".black", "COLOR", 128, frame_start=s.frame_current, length=1)
         try:
             bpy.ops.render.render(write_still=True, scene=s.name)
         finally:
+            if black:
+                s.sequence_editor.strips.remove(black)
             if tmp:
                 s.camera = None
                 bpy.data.objects.remove(tmp)

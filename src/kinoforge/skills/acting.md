@@ -11,7 +11,7 @@ description: Make characters act: voice to lip sync, stage directions, walking, 
 
 Voice
 - Best: `speak` with a recording in `audio` and its exact words in `text`. The words are aligned to the sound.
-- Audio only works in any language. Text only uses the computer's voice; shape it with voice, pitch, speed.
+- Audio only works in any language. Text only uses the character's voice from `voice_cast`; see the voice-and-sound skill.
 - `video_add_scene` brings the scene's voices into the edit in sync.
 
 Order matters: each tool keys over what is there. Walk or idle first, gestures next, speech after, `look_at` last.

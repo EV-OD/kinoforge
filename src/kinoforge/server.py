@@ -217,14 +217,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"error": "Not found"}, 404)
         ctype = "text/javascript" if f.suffix in (".js", ".mjs") else mimetypes.guess_type(f.name)[0] or "application/octet-stream"
         # panels from plugins may use inline scripts; the editor itself never does
-        csp = {"Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-src 'self'"}
+        csp = {"Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; media-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self'"}
         self.send(f.read_bytes(), ctype=ctype, headers=csp if root == PKG / "web" else None)
 
     def media(self, p: Path) -> None:
-        """Only files this session produced, with ranges so video can seek."""
+        """Only files this session produced and the voice and sound library, with ranges so video can seek."""
         p = p.resolve()
         outs = {Path(j.spec["out"]).resolve() for j in jobs.jobs.values()}
-        if not (p in outs or p.is_relative_to(engine.cache.resolve())) or not p.is_file():
+        ours = [engine.cache, user_dir("voices"), user_dir("sounds")]
+        if not (p in outs or any(p.is_relative_to(d.resolve()) for d in ours)) or not p.is_file():
             return self.send({"error": "Not found"}, 404)
         size = p.stat().st_size
         a, b, status = 0, size - 1, 200

@@ -21,6 +21,7 @@ from typing import Any
 
 from .paths import PKG, user_dir
 from .registry import Tool, ToolError, registry
+from .voices import ENGINES, engine_def
 
 INTERPRETERS = {
     ".js": ["node"], ".mjs": ["node"], ".ts": ["node"], ".sh": ["bash"], ".rb": ["ruby"], ".lua": ["lua"],
@@ -93,6 +94,8 @@ class Plugins:
     def unload(self, name: str) -> None:
         registry.drop_source(name)
         self.engines = {k: v for k, v in self.engines.items() if v["source"] != name}
+        for k in [k for k, v in ENGINES.items() if v["source"] == name]:
+            del ENGINES[k]
         self.loaded.pop(name, None)
 
     def load(self, folder: Path) -> dict:
@@ -133,6 +136,7 @@ class Plugins:
             mod.register(SimpleNamespace(
                 tool=registry.tool, call=engine.call, ToolError=ToolError, path=folder,
                 engine=lambda ename, description="": lambda fn: self.add_engine(ename, fn, description, name),
+                voice_engine=lambda ename, **k: engine_def(ename, source=name, **k),
             ))
 
     def add_engine(self, ename: str, fn, description: str, source: str):

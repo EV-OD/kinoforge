@@ -7,9 +7,7 @@ import json
 import math
 import os
 import re
-import shlex
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Literal
 
@@ -19,6 +17,7 @@ from mathutils import Quaternion, Vector
 
 from ..core import motion as mo
 from ..core import speech as sp
+from ..core import voices as vo
 from ..core.motion import FWD, HANDS, IDENT, ArmPose, Rig, arm_track, ease, overlay, rot, write_curves
 from ..core.paths import HOME
 from ..core.registry import ToolError, tool
@@ -67,38 +66,94 @@ def note_range(end: int):
 
 # ---- voice
 
-@tool("performance", mutates=False)
-def voice_say(text: str, path: str | None = None, voice: str | None = None, speed: float = 1, pitch: float = 1) -> dict:
-    """Synthesize speech to a WAV with the computer's own voice (macOS say, Linux espeak-ng or piper), or any engine.
+@tool("performance", mutates=False, main=False)
+def voice_say(text: str, path: str | None = None, voice: str | None = None, speed: float = 1, pitch: float = 1, engine: str | None = None,
+              language: str | None = None, emotion: str = "neutral", style: dict | None = None, size: float = 1) -> dict:
+    """Synthesize speech to a WAV. Uses the best installed voice pack that knows the voice or language (see voice_list, voice_pack).
 
-    voice: engine voice name, e.g. Samantha, Daniel (macOS) or en-us+f3 (espeak-ng)
+    text: cues in brackets direct the line, *stars* stress a word: '[whispers] I *believe* in you.'
+    voice: a name from voice_list, e.g. Savannah, ne_NP-chitwan-medium
+    language: e.g. en, ne, hi, fr-FR
     speed: 1 = normal
-    pitch: 1 = unchanged; 1.2 = a smaller, younger speaker, 0.85 = a bigger one
-    KINOFORGE_TTS can name another engine: a command with {text}, {out} and {voice}
+    pitch: 1 = unchanged, 1.1 = higher, same person
+    engine: zonos3, piper, system, or a plugin's
+    emotion: neutral, happy, joy, sad, angry, afraid, surprised, tender, calm, proud, confused, disgusted, embarrassed, relieved
+    style: -1 to 1 each: age, gender, tone, melody; 0 to 1 each: whisper, shout, lively, chatty, soft, raspy, deep, authority, hesitant; accent: british...; strength: of the emotion; seed: another take
+    size: speaker's size: 0.85 a small child or creature, 1.15 a giant
     """
-    tag = hashlib.sha1(json.dumps([text, voice, speed, pitch, os.environ.get("KINOFORGE_TTS")]).encode()).hexdigest()[:12]
+    text, cue = vo.cues(text)
+    if not text:
+        raise ToolError("There are no words to say")
+    st = {"emotion": VOICE_MOOD.get(emotion, emotion), **(style or {}), **cue}
+    speed *= st.pop("speed", 1)
+    if st["emotion"] not in vo.EMOTIONS:
+        raise ToolError(f"No voice emotion '{emotion}'. Available: {', '.join(vo.EMOTIONS)}")
+    if bad := set(st) - {*vo.STYLE, "emotion", "strength", "seed", "spans"}:
+        raise ToolError(f"Unknown style: {', '.join(sorted(bad))}. Available: {', '.join(vo.STYLE)}, strength, seed")
+    for k, v in (("speed", speed), ("pitch", pitch), ("size", size)):
+        if not .4 <= v <= 2.5:
+            raise ToolError(f"{k} must be between 0.4 and 2.5")
+    e = vo.pick(engine, voice, language)
+    tag = hashlib.sha1(json.dumps([text, voice, speed, pitch, size, e["name"], language, st, os.environ.get("KINOFORGE_TTS")], sort_keys=True).encode()).hexdigest()[:12]
     out = out_path(path or str(HOME / "voices" / f"{tag}.wav"), ".wav")
-    if not path and Path(out).exists():
-        return {"path": out, "seconds": round(wav_seconds(out), 2)}
-    rate = speed / pitch  # shifting the pitch by resampling changes the length too: speak at the opposite rate
-    custom = os.environ.get("KINOFORGE_TTS")
-    if custom:
-        cmd = [a.format(text=text, out=out, voice=voice or "") for a in shlex.split(custom)]
-    elif shutil.which("say"):
-        cmd = ["say", "-o", out, "--data-format=LEI16@22050", "-r", str(round(172 * rate)), *(["-v", voice] if voice else []), "--", text]
-    elif shutil.which("espeak-ng") or shutil.which("espeak"):
-        cmd = [shutil.which("espeak-ng") or "espeak", "-w", out, "-s", str(round(160 * rate)), *(["-v", voice] if voice else []), "--", text]
-    else:
-        raise ToolError("No speech engine found. Install espeak-ng, or set KINOFORGE_TTS to a command such as: "
-                        "piper -m en_US-amy.onnx -f {out} --text {text}. You can also pass recorded audio to speak")
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-    if p.returncode or not Path(out).exists():
-        raise ToolError(f"Speech failed: {p.stderr.strip()[:300] or cmd[0]}")
+    side = Path(out + ".json")
+    if path or not (Path(out).exists() and side.exists()):
+        said = e["say"](text, out, voice, language, speed, st)
+        if not Path(out).exists():
+            raise ToolError(f"{e['label']} made no sound file")
+        finish(out, pitch, size, -20 - 7 * st.get("whisper", 0) - 3 * st.get("soft", 0) + 5 * st.get("shout", 0))
+        said = said if isinstance(said, dict) else {}
+        used = (said.get("voice") or voice or "").partition("#")[0]
+        v = next((v for v in e["voices"]() if v["name"].lower() == used.lower()), {})
+        apple = e["name"] == "system" and shutil.which("say")
+        side.write_text(json.dumps({"text": text, "engine": e["name"], "voice": used or None, "language": said.get("language") or language or v.get("language"),
+                                    "publish": v.get("publish", False if apple else None), "license": v.get("license") or e["license"], "ipa": said.get("ipa") or None}, ensure_ascii=False))
+    m = json.loads(side.read_text())
+    ignored = [k for k in st if k not in ("strength", "seed", "spans") and st[k] and st[k] != "neutral" and k not in e["controls"]]
+    return {"path": out, "seconds": round(wav_seconds(out), 2), "engine": e["name"], "voice": m["voice"], "publish": m["publish"], **({"ignored": ignored} if ignored else {})}
+
+
+# the face knows a few moods that a voice does not
+VOICE_MOOD = {"thinking": "neutral", "determined": "proud", "wonder": "surprised", "mischief": "happy", "sleepy": "calm"}
+
+
+def finish(path: str, pitch: float, size: float, level: float):
+    """Pitch keeps the speaker the same person (formants stay); size moves the formants too, as a smaller or bigger body does. Neither
+    changes the length. Every engine and take ends at the same speech level (dB), so lines cut together."""
+    import aud
+
+    s = aud.Sound(path)
+    sr = s.specs[0]
+    if abs(size - 1) > .01:
+        s = s.timeStretchPitchScale(1, 1 / size, 2, False)
     if abs(pitch - 1) > .01:
-        x, sr = sp.load_wav(out)
-        n = int(len(x) / pitch)
-        save_wav(out, np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x), sr)
-    return {"path": out, "seconds": round(wav_seconds(out), 2)}
+        s = s.timeStretchPitchScale(1, pitch, 2, True)
+    x = np.array(s.data(), float).mean(axis=1)
+    n = max(1, int(sr * .05))
+    e = np.sqrt((x[: len(x) // n * n].reshape(-1, n) ** 2).mean(1)) if len(x) >= n else np.abs(x)
+    loud = float(np.sqrt((e[e > e.max() * .1] ** 2).mean())) if len(e) and e.max() > 1e-5 else 0  # pauses do not count
+    if loud:
+        x = x * 10 ** (level / 20) / loud
+        over = np.abs(x) > .7  # round off the few peaks that would clip
+        x[over] = np.sign(x[over]) * (.7 + .27 * np.tanh((np.abs(x[over]) - .7) / .27))
+    save_wav(path, x, sr)
+
+
+def spoken(path: str | None) -> dict:
+    """What voice_say knows about a file it made: text, language and exact sound timings."""
+    f = Path(str(path) + ".json")
+    try:
+        return json.loads(f.read_text()) if path and f.exists() else {}
+    except ValueError:
+        return {}
+
+
+def cast(arm, **over) -> dict:
+    """The character's saved voice, with anything given for this line on top."""
+    v = json.loads(arm.get("kf_voice", "{}"))
+    st = {**v.pop("style", {}), **(over.pop("style", None) or {})}
+    v.update({k: x for k, x in over.items() if x is not None})
+    return {**v, "style": st}
 
 
 def save_wav(path, x, sr):
@@ -815,7 +870,8 @@ def carrying(arm, start: int, end: int) -> set:
     return out
 
 
-def do_speak(rig: Rig, text, audio, start, emotion, intensity, gestures, voice, speed, pitch, seed, strength) -> dict:
+def do_speak(rig: Rig, text, audio, start, emotion, intensity, gestures, voice: dict, seed, strength) -> dict:
+    """voice: arguments for voice_say, from cast()"""
     arm = rig.arm
     r = fps()
     ft, words = None, []
@@ -823,25 +879,38 @@ def do_speak(rig: Rig, text, audio, start, emotion, intensity, gestures, voice, 
         raise ToolError("Give text, audio or both")
     if audio is None:
         try:
-            audio = voice_say(text, voice=voice, speed=speed, pitch=pitch)["path"]
-        except ToolError:
-            if voice:
+            audio = voice_say(text, emotion=emotion if emotion in VOICE_MOOD or emotion in vo.EMOTIONS else "neutral", **voice)["path"]
+        except ToolError as e:
+            if "No speech engine" not in str(e):
                 raise
             audio = None  # no engine: silent performance timed from the text
+    if text:
+        text, cue = vo.cues(text)
+        if emotion == "neutral" and cue.get("emotion") in EXPRESSIONS:
+            emotion = cue["emotion"]
     if audio:
         audio = existing(audio)
         x, sr = sp.load_wav(audio)
         if len(x) < sr * .1:
             raise ToolError(f"{audio} is too short to hold speech")
         ft = sp.features(x, sr)
-        if text:
+        known = spoken(audio)
+        lang = known.get("language") or voice.get("language")
+        words = [w for w, _ in sp.words_of(text or "")]
+        if words and known.get("ipa") and known.get("text") == text:
+            ph = sp.timed_ipa(known["ipa"], len(words))
+        elif words and sp.is_english(text, lang):
             seq, words = sp.sequence(text)
             ph = sp.align(ft, seq)
+        elif words and (sym := vo.ipa(text, lang or "en")):
+            seq, words = sp.ipa_sequence(sym, text)
+            ph = sp.align(ft, seq)
         else:
+            words = []
             ph = sp.recognise(ft)
     else:
         words = [w for w, _ in sp.words_of(text)]
-        ph = sp.plan_text(text, 165 * speed)
+        ph = sp.plan_text(text, 165 * voice.get("speed", 1))
     cur = sp.mouth_curves(ph, r, ft["loud"] if ft else None, intensity)
     t = cur.pop("_t")
     n = len(t)
@@ -921,20 +990,21 @@ def do_speak(rig: Rig, text, audio, start, emotion, intensity, gestures, voice, 
 
 @tool("performance")
 def speak(character: str, text: str | None = None, audio: str | None = None, start: int = 1, emotion: str = "neutral",
-          intensity: float = 1, gestures: bool = True, voice: str | None = None, speed: float = 1, pitch: float = 1,
-          strength: float = 0.8, seed: int = 0) -> dict:
+          intensity: float = 1, gestures: bool = True, voice: str | None = None, speed: float | None = None, pitch: float | None = None,
+          strength: float = 0.8, seed: int = 0, language: str | None = None, style: dict | None = None,
+          size: float | None = None) -> dict:
     """Make a character speak: lip sync from the actual voice, plus brows, blinks, head and hand movement on the stressed words.
 
-    text: what is said. With audio, it is aligned to the recording, which gives the most exact lip sync
+    text: what is said, with cues if wanted: '[whispers] I *believe* in you.' With audio, it is aligned to the recording, which gives the most exact lip sync
     audio: a recorded voice (wav, mp3, m4a, ...). Without it the text is spoken by voice_say
-    emotion: any face_set expression, held under the speech
+    emotion: any face_set expression, held under the speech and heard in the voice
     intensity: 0.6 mumbling, 1 normal, 1.3 theatrical
-    voice, speed, pitch: for voice_say
+    voice, speed, pitch, size, language, style: for voice_say; what is left out comes from voice_cast
     strength: how strong the emotion shows
     """
     rig = rigged(character)
     face_rig(character)
-    out = do_speak(rig, text, audio, start, emotion, intensity, gestures, voice, speed, pitch, seed, strength)
+    out = do_speak(rig, text, audio, start, emotion, intensity, gestures, cast(rig.arm, voice=voice, speed=speed, pitch=pitch, language=language, style=style, size=size), seed, strength)
     update()
     return {"character": character, **out}
 
@@ -1005,9 +1075,9 @@ def parse(script: str, me: str) -> list[dict]:
             if q:
                 a = {"do": "say", "text": quotes[int(q[1])]}
                 if "whisper" in low:
-                    a["intensity"] = .7
+                    a["intensity"], a["style"] = .7, {"whisper": 1}
                 if "shout" in low or "exclaim" in low:
-                    a["intensity"] = 1.3
+                    a["intensity"], a["style"] = 1.3, {"shout": .7}
             if not a:
                 if mood:
                     a = {"do": "face", "what": mood}
@@ -1043,17 +1113,18 @@ def parse(script: str, me: str) -> list[dict]:
 
 
 @tool("performance")
-def perform(character: str, script: str | list[dict], start: int = 1, voice: str | None = None, pitch: float = 1, speed: float = 1,
+def perform(character: str, script: str | list[dict], start: int = 1, voice: str | None = None, pitch: float | None = None, speed: float | None = None,
             ground: str | None = None, seed: int = 0) -> dict:
     """Text to acting. Write stage directions in plain words and the character plays them: walking, gestures, gaze, expressions and spoken lines with lip sync.
 
     script: e.g. 'She walks to the Lantern, looks up in wonder and says "Hello, little star!" Then she waves happily while saying "Goodbye!"'
     Or exact steps: [{"do":"walk","target":[2,0],"what":"happy"},{"do":"say","text":"Hi","mood":"happy","audio":"line.wav"},{"do":"gesture","what":"wave","with_previous":true},{"do":"look","target":"Pip"},{"do":"wait","seconds":1}]
-    voice, pitch, speed: this character's voice (see voice_say)
+    voice, pitch, speed: see voice_say; left out, the character's own voice from voice_cast
     ground: mesh to walk on
     """
     rig = rigged(character)
     arm = face_rig(character)
+    say = cast(rig.arm, voice=voice, speed=speed, pitch=pitch)
     steps = parse(script, character) if isinstance(script, str) else [dict(s) for s in script]
     r = fps()
     t = start
@@ -1087,19 +1158,21 @@ def perform(character: str, script: str | list[dict], start: int = 1, voice: str
             end = res["end"]
         elif kind == "say":
             guess = f + int(1.0 * r)
+            line = {**say, "style": {**say["style"], **(st.get("style") or {})}}
             standing = not st.get("with_previous")
             if st.get("audio") or st.get("text"):
                 if standing:
                     dur = wav_seconds(existing(st["audio"])) if st.get("audio") else None
                     if dur is None:
                         try:
-                            st["audio"] = voice_say(st["text"], voice=voice, speed=speed, pitch=pitch)["path"]
+                            m = st.get("mood") or mood
+                            st["audio"] = voice_say(st["text"], emotion=m if m in VOICE_MOOD or m in vo.EMOTIONS else "neutral", **line)["path"]
                             dur = wav_seconds(st["audio"])
                         except ToolError:
-                            dur = sp.plan_text(st["text"], 165 * speed)[-1][3]
+                            dur = sp.plan_text(vo.cues(st["text"])[0], 165 * say.get("speed", 1))[-1][3]
                     guess = f + int((dur + .5) * r)
                     lay_idle(rig, f, guess, .8, seed)
-            res = do_speak(rig, st.get("text"), st.get("audio"), f, st.get("mood") or mood, st.get("intensity", 1), st.get("gestures", True), voice, speed, pitch, seed, .8)
+            res = do_speak(rig, st.get("text"), st.get("audio"), f, st.get("mood") or mood, st.get("intensity", 1), st.get("gestures", True), line, seed, .8)
             end = max(res["end"], guess) if standing else res["end"]
         elif kind == "turn":
             if tg == "around":

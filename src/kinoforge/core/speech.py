@@ -106,10 +106,66 @@ def word_phonemes(word: str) -> list[str]:
     return ["TH" if p == "DH" else "SH" if p == "ZH" else p for p in ph]
 
 
+# letters with their vowel signs: \w alone would cut Devanagari, Tamil, Thai or Arabic words to pieces
+LETTERS = r"(?:[^\W_]|[\u0300-\u036f\u064b-\u0652\u0900-\u0963\u0966-\u0dff\u0e31-\u0e3a\u0e47-\u0e4e\u200c\u200d])"
+
+
 def words_of(text: str) -> list[tuple[str, bool]]:
     """Words, each with whether punctuation (a likely pause) follows it."""
-    text = re.sub(r"\d", lambda m: " " + DIGITS[int(m[0])] + " ", text)
-    return [(w, bool(p)) for w, p in re.findall(r"([^\W_]+(?:['’][^\W_]+)*)\s*([,.!?;:…—-]*)", text.replace("’", "'"))]
+    text = re.sub(r"[0-9]", lambda m: " " + DIGITS[int(m[0])] + " ", text)
+    return [(w, bool(p)) for w, p in re.findall(rf"({LETTERS}+(?:['’]{LETTERS}+)*)\s*([,.!?;:…—।॥。、！？，؟،-]*)", text.replace("’", "'"))]
+
+
+# ---- other languages: IPA, as espeak and Piper write it, to the same mouth shapes
+
+IPA = {"a": "AA", "ɑ": "AA", "ɒ": "AO", "ɐ": "AH", "æ": "AE", "ʌ": "AH", "ə": "AH", "ɔ": "AO", "o": "OW", "ɤ": "AH", "e": "EY", "ɛ": "EH", "ɜ": "ER", "ɝ": "ER", "ɚ": "ER", "i": "IY", "ɪ": "IH", "ɨ": "IH",
+       "y": "UW", "ʏ": "UH", "ø": "UH", "œ": "UH", "u": "UW", "ʊ": "UH", "ɯ": "IH", "ʉ": "UW", "w": "W", "ʋ": "V", "ɥ": "W", "j": "Y", "ʎ": "Y", "r": "R", "ɹ": "R", "ɾ": "D", "ɽ": "D", "ɻ": "R", "ʀ": "HH", "ʁ": "HH",
+       "l": "L", "ɫ": "L", "ɭ": "L", "ɬ": "L", "m": "M", "n": "N", "ɲ": "N", "ɳ": "N", "ŋ": "NG", "ɴ": "NG", "p": "P", "b": "B", "β": "B", "ɓ": "B", "ɸ": "F", "f": "F", "v": "V", "ⱱ": "V", "θ": "TH", "ð": "TH",
+       "t": "T", "ʈ": "T", "d": "D", "ɖ": "D", "ɗ": "D", "s": "S", "z": "Z", "ʃ": "SH", "ʂ": "SH", "ɕ": "SH", "ʒ": "SH", "ʐ": "SH", "ʑ": "SH", "ç": "SH", "c": "CH", "ɟ": "JH", "k": "K", "q": "K", "ɡ": "G", "g": "G", "ɢ": "G",
+       "x": "HH", "χ": "HH", "ɣ": "HH", "h": "HH", "ɦ": "HH", "ħ": "HH", "ʔ": "HH", "ʕ": "HH"}
+STOPS = set(",.!?;:…।॥。、！？，؟،")
+
+
+def timed_ipa(spoken: list, n_words: int) -> list[tuple[str, int, float, float]]:
+    """Timed IPA from an engine to timed phonemes: exact, so nothing has to be guessed from the sound."""
+    out: list = []
+    w, gap = -1, True
+    for sym, s, e in spoken:
+        p = IPA.get(sym[:1])
+        if sym in STOPS or sym in ("", " ", "^", "$", "_"):
+            gap |= sym in (" ", "^", "$")
+            p = "sil"
+        if p is None:  # stress and length marks belong to the sound before them
+            if out:
+                out[-1][3] = e
+            continue
+        if p == "sil" and out and out[-1][0] == "sil":
+            out[-1][3] = e
+            continue
+        if p != "sil" and gap:
+            w, gap = w + 1, False
+        out.append([p, -1 if p == "sil" else w, s, e])
+    k = max(1, w + 1)
+    return [(p, i if i < 0 else min(n_words - 1, i * n_words // k if k != n_words else i), s, e) for p, i, s, e in out if e > s]
+
+
+def ipa_sequence(symbols: list[str], text: str):
+    """Untimed IPA to an alignment sequence like sequence()."""
+    words = [w for w, _ in words_of(text)]
+    ph = timed_ipa([(c, i, i + 1) for i, c in enumerate(symbols)], len(words))
+    seq = [("sil", -1, True)]
+    for p, w, _, _ in ph:
+        if p != "sil" or seq[-1][0] != "sil":
+            if p != "sil" and seq[-1][0] != "sil" and seq[-1][1] != w:
+                seq.append(("sil", -1, True))
+            seq.append((p, w, p == "sil"))
+    if seq[-1][0] != "sil":
+        seq.append(("sil", -1, True))
+    return seq, words
+
+
+def is_english(text: str, language: str | None) -> bool:
+    return language.lower().startswith("en") if language else not re.search(r"[^\W\d_a-zA-Zàâçéèêëïñôöûü]", text)
 
 
 # ---- audio

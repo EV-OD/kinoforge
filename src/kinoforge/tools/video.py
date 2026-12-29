@@ -791,6 +791,7 @@ def video_audio_effect(name: str, effect: Literal["normalize", "echo", "pitch", 
         with wave.open(str(p), "wb") as w:
             w.setparams((d.shape[1], 2, hz, 0, "NONE", ""))
             w.writeframes((np.clip(d, -1, 1) * 32767).astype("<i2").tobytes())
+        Path(f"{p}.from").write_text(src)  # so rights_check can follow a processed sound to its source
     s.sound = bpy.data.sounds.load(str(p), check_existing=True)
     return done(s)
 

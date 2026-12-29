@@ -66,6 +66,7 @@ await kf.object_add({ shape: "cube", material: "gold" });
 | Animation | keyframes on any property, easing, motion presets, paths, shape keys, drivers, noise |
 | Characters | stylized people (face, hair, clothes, five-finger hands, 22 facial controls), custom armatures, skinning, posing, IK, mocap transfer |
 | Performance | lip sync from a recorded or synthetic voice, stage directions to acting, foot-locked walking in 8 styles, hand gestures and shapes, gaze, blinking, sitting, jumping, picking things up |
+| Voice and sound | optional voice packs ([ZONOS3-Mini](https://huggingface.co/Zyphra/ZONOS3-Mini): emotions, whisper, age, accents, 43 languages; [Piper](https://github.com/OHF-Voice/piper1-gpl): about 70 locales including Nepali), a voice per character, 46 built-in music picks, Wikimedia Commons and Openverse search, 16 generated effects, licence check and credits |
 | 2D | Grease Pencil drawing, flat shapes and text, picture cards, cutout rigs, ink outlines |
 | VFX | particles, rigid bodies, cloth, forces, fire, smoke, clouds, ocean, post effects, keying, CG over footage |
 | Video | timeline, trim, split, transitions, titles, subtitles, speed, grading, green screen, audio, live 3D shots |
@@ -84,7 +85,8 @@ You or an agent can add tools, presets, assets, render engines, editor panels an
 - No motion tracking tool yet. Blender's tracker needs its own interface; you can open any KinoForge project in Blender.
 - Fire, smoke and clouds are procedural volumes, not fluid simulations.
 - Lip sync aligns best with clear English and a transcript. Other languages work from the audio alone, less exactly.
-- Without recorded audio, speech uses the computer's own voice (macOS `say`, Linux `espeak-ng` or Piper). Check that voice's licence before publishing a film with it.
+- Without a voice pack or recorded audio, speech uses the computer's own voice (macOS `say`, Linux `espeak-ng`). Apple does not allow its voices in films you share. `rights_check` tells you what may be published.
+- The ZONOS3 pack runs on Apple Silicon. On Linux, run [Zyphra's server](https://github.com/Zyphra/ZONOS3-Mini) and set `KINOFORGE_ZONOS_URL`.
 - EEVEE on Linux needs a GPU or a software OpenGL/Vulkan driver, even without a display. Cycles runs on anything.
 - Plugins, scripts and the `python` tool run with your user's permissions. Install only code you trust. The editor's server listens on this computer only and needs a per-session token.
 

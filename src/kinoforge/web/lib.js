@@ -22,7 +22,10 @@ export const call = async (tool, args = {}) => (await (await post("/api/call", {
 
 export function toast(text, err = false) {
   const t = h("div", { class: `toast${err ? " err" : ""}` }, text);
-  $("#toasts").append(t);
+  const box = $("#toasts");
+  box.append(t);
+  if (box.matches(":popover-open")) box.hidePopover();
+  box.showPopover(); // above any open dialog
   setTimeout(() => t.remove(), err ? 9000 : 3500);
 }
 /** Call a tool, reporting failures to the user. Resolves to undefined on failure. */

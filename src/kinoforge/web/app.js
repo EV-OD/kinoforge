@@ -1,4 +1,5 @@
 import { $, h, call, run, post, toast, popup, dialog, pickFile, num, field, vec, choose } from "./lib.js";
+import { voiceDialog, soundDialog, rightsDialog } from "./audio.js";
 import { vp, invalidate, draw, frameSelected, setView } from "./viewport.js";
 import { keyTimeline, stripTimeline } from "./timeline.js";
 
@@ -133,7 +134,7 @@ function drawLeft() {
   if (edit()) {
     L.replaceChildren(h("div", { class: "row wrap" }, h("button", { class: "primary", onclick: importMedia }, "Import"), h("button", { onclick: (e) => popup(e.target, [
       ...["title", "lower_third", "caption", "subtitle"].map((style) => [{ title: "Title", lower_third: "Lower third", caption: "Caption", subtitle: "Subtitle" }[style], () => run("video_add_text", { text: "Your text", style, start: (vp.frame - 1) / fps() })]),
-      ["Solid colour", () => run("video_add_color", {})], ["Scene", () => addScene(e.target)], ["Subtitles (.srt)", async () => { const path = await pickFile({ title: "Import subtitles", ext: [".srt", ".vtt"] }); if (path) run("subtitles_import", { path }); }],
+      ["Music and sound", () => soundDialog(() => (vp.frame - 1) / fps())], ["Check rights and credits", rightsDialog], ["Solid colour", () => run("video_add_color", {})], ["Scene", () => addScene(e.target)], ["Subtitles (.srt)", async () => { const path = await pickFile({ title: "Import subtitles", ext: [".srt", ".vtt"] }); if (path) run("subtitles_import", { path }); }],
       "Over the whole edit", ...["vignette", "grain", "teal_orange", "bloom"].map((effect) => [effect.replace("_", " and "), () => run("video_adjustment", { effect })])]) }, "Add")),
       h("h2", { style: "margin-top:16px" }, "Clips"),
       h("ul", { class: "tree" }, S.edit.strips.map((s) => h("li", {}, h("button", { class: s.name === S.editor.strip ? "sel" : "", onclick: () => { remember({ strip: s.name }); goto(Math.round(s.start * fps()) + 1); } }, h("span", {}, s.name), h("span", { class: "dim" }, `${s.duration.toFixed(1)}s`))))));
@@ -227,7 +228,8 @@ function rigPanel(i, item) {
     const at = () => vp.frame;
     out.push(h("h2", {}, "Act"), line, h("div", { class: "row wrap" },
       h("button", { class: "primary", onclick: () => line.value.trim() && run("perform", { character: arm, script: line.value, start: at() }) }, "Perform"),
-      h("button", { onclick: () => line.value.trim() && run("speak", { character: arm, text: line.value.replaceAll('"', ""), start: at() }) }, "Speak")),
+      h("button", { onclick: () => line.value.trim() && run("speak", { character: arm, text: line.value.replaceAll('"', ""), start: at() }) }, "Speak"),
+      h("button", { onclick: () => voiceDialog(arm) }, "Voice")),
       h("div", { class: "row wrap" },
         h("button", { onclick: (e) => popup(e.target, ["neutral", "happy", "joy", "tender", "wonder", "surprised", "thinking", "determined", "mischief", "sad", "afraid", "angry", "disgusted", "sleepy"].map((expression) => [expression, () => run("face_set", { character: arm, expression, frame: at() })])) }, "Expression"),
         h("button", { onclick: (e) => popup(e.target, ["wave", "offer", "heart", "think", "shrug", "explain", "cheer", "clap", "stop", "beckon", "thumbs_up", "point_up", "plead", "hips", "gasp", "salute"].map((name) => [name.replaceAll("_", " "), () => run("gesture", { character: arm, name, start: at() })])) }, "Gesture"),
