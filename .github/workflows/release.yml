@@ -1,0 +1,50 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, file: KinoForge-macos-arm64.zip }
+          - { os: ubuntu-22.04, file: KinoForge-linux-x86_64.tar.gz }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libxi6 libxkbcommon0 libsm6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1
+      - run: ./scripts/bundle.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.file }}
+          path: |
+            dist/${{ matrix.file }}
+            ${{ runner.os == 'Linux' && 'dist/*.whl' || '' }}
+          compression-level: 0
+          retention-days: 3
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          find dist -type f -exec mv -n {} . \;
+          sha256sum KinoForge-* *.whl > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" KinoForge-* *.whl SHA256SUMS.txt --title "KinoForge $GITHUB_REF_NAME" --generate-notes

@@ -1,0 +1,188 @@
+{
+ "gold": {
+  "color": "#ffc356",
+  "metallic": 1,
+  "roughness": 0.18
+ },
+ "brushed_steel": {
+  "color": "#c4c8cc",
+  "metallic": 1,
+  "roughness": 0.32,
+  "anisotropic": 0.8
+ },
+ "chrome": {
+  "color": "#f2f4f5",
+  "metallic": 1,
+  "roughness": 0.03
+ },
+ "copper": {
+  "color": "#f0a07a",
+  "metallic": 1,
+  "roughness": 0.22
+ },
+ "gunmetal": {
+  "color": "#30343a",
+  "metallic": 1,
+  "roughness": 0.35
+ },
+ "rusty_metal": {
+  "color": "#7a3b1c",
+  "metallic": 0.5,
+  "roughness": 0.85,
+  "bump": 0.6,
+  "bump_scale": 18
+ },
+ "glass": {
+  "color": "#ffffff",
+  "transmission": 1,
+  "roughness": 0,
+  "ior": 1.45
+ },
+ "frosted_glass": {
+  "color": "#ffffff",
+  "transmission": 1,
+  "roughness": 0.35,
+  "ior": 1.45
+ },
+ "diamond": {
+  "color": "#ffffff",
+  "transmission": 1,
+  "roughness": 0,
+  "ior": 2.42,
+  "dispersion": 0.4
+ },
+ "water": {
+  "color": "#d8f1f7",
+  "transmission": 1,
+  "roughness": 0.02,
+  "ior": 1.33
+ },
+ "car_paint_red": {
+  "color": "#a30d12",
+  "metallic": 0.4,
+  "roughness": 0.35,
+  "coat": 1,
+  "coat_roughness": 0.03
+ },
+ "plastic": {
+  "color": "#d9dde2",
+  "roughness": 0.35
+ },
+ "rubber": {
+  "color": "#17181a",
+  "roughness": 0.85
+ },
+ "skin": {
+  "color": "#d9a184",
+  "roughness": 0.5,
+  "subsurface": 0.15
+ },
+ "wax": {
+  "color": "#f1e2b8",
+  "roughness": 0.45,
+  "subsurface": 0.5
+ },
+ "velvet": {
+  "color": "#4a0f22",
+  "roughness": 0.9,
+  "sheen": 1
+ },
+ "fabric": {
+  "color": "#59657a",
+  "roughness": 0.95,
+  "sheen": 0.4,
+  "bump": 0.3,
+  "bump_scale": 160
+ },
+ "wood": {
+  "color": "#7d4e2a",
+  "roughness": 0.55,
+  "bump": 0.25,
+  "bump_scale": 12
+ },
+ "concrete": {
+  "color": "#8c8a86",
+  "roughness": 0.92,
+  "bump": 0.5,
+  "bump_scale": 25
+ },
+ "asphalt": {
+  "color": "#1d1e20",
+  "roughness": 0.88,
+  "bump": 0.8,
+  "bump_scale": 120
+ },
+ "rock": {
+  "color": "#5e5850",
+  "roughness": 0.95,
+  "bump": 1,
+  "bump_scale": 6
+ },
+ "soil": {
+  "color": "#3b2919",
+  "roughness": 1,
+  "bump": 0.9,
+  "bump_scale": 30
+ },
+ "grass_green": {
+  "color": "#3f6b22",
+  "roughness": 0.8,
+  "subsurface": 0.1
+ },
+ "snow": {
+  "color": "#f4f8fc",
+  "roughness": 0.7,
+  "subsurface": 0.4,
+  "bump": 0.3,
+  "bump_scale": 50
+ },
+ "marble": {
+  "color": "#ecebe7",
+  "roughness": 0.15,
+  "subsurface": 0.1,
+  "coat": 0.5
+ },
+ "ceramic": {
+  "color": "#f5f3ee",
+  "roughness": 0.12,
+  "coat": 0.6
+ },
+ "neon_blue": {
+  "color": "#05070c",
+  "emission": "#2a7bff",
+  "emission_strength": 12
+ },
+ "neon_pink": {
+  "color": "#0c0509",
+  "emission": "#ff2e93",
+  "emission_strength": 12
+ },
+ "lava": {
+  "color": "#120604",
+  "emission": "#ff4208",
+  "emission_strength": 6,
+  "roughness": 0.9,
+  "bump": 1,
+  "bump_scale": 5
+ },
+ "hologram": {
+  "color": "#0a2a33",
+  "emission": "#35e0ff",
+  "emission_strength": 2.5,
+  "alpha": 0.35
+ },
+ "soap_film": {
+  "color": "#ffffff",
+  "transmission": 1,
+  "roughness": 0,
+  "thin_film": 450
+ },
+ "matte_white": {
+  "color": "#e9e9e7",
+  "roughness": 0.9
+ },
+ "matte_black": {
+  "color": "#0e0f11",
+  "roughness": 0.8
+ }
+}

@@ -1,0 +1,291 @@
+[
+ {
+  "name": "light_three_point",
+  "description": "Classic key, fill and rim around a subject",
+  "params": {
+   "target": [
+    0,
+    0,
+    1
+   ],
+   "energy": 400
+  },
+  "steps": [
+   {
+    "tool": "light_add",
+    "args": {
+     "type": "AREA",
+     "name": "Key",
+     "location": [
+      3.5,
+      -3.5,
+      4
+     ],
+     "look_at": "${target}",
+     "energy": "${energy}",
+     "size": 1.5,
+     "temperature": 5000
+    }
+   },
+   {
+    "tool": "light_add",
+    "args": {
+     "type": "AREA",
+     "name": "Fill",
+     "location": [
+      -4,
+      -3,
+      2
+     ],
+     "look_at": "${target}",
+     "energy": 100,
+     "size": 3,
+     "temperature": 7000
+    }
+   },
+   {
+    "tool": "light_add",
+    "args": {
+     "type": "AREA",
+     "name": "Rim",
+     "location": [
+      -1.5,
+      4,
+      3.5
+     ],
+     "look_at": "${target}",
+     "energy": 350,
+     "size": 1
+    }
+   },
+   {
+    "tool": "world_set",
+    "args": {
+     "color": "#0b0d12",
+     "strength": 1
+    }
+   }
+  ]
+ },
+ {
+  "name": "light_noir",
+  "description": "One hard side light, deep shadows, thin haze",
+  "params": {
+   "target": [
+    0,
+    0,
+    1
+   ]
+  },
+  "steps": [
+   {
+    "tool": "light_add",
+    "args": {
+     "type": "SPOT",
+     "name": "Noir Key",
+     "location": [
+      -4.5,
+      -1.5,
+      4
+     ],
+     "look_at": "${target}",
+     "energy": 1800,
+     "size": 0.3,
+     "spot_angle": 38,
+     "temperature": 4300
+    }
+   },
+   {
+    "tool": "light_add",
+    "args": {
+     "type": "AREA",
+     "name": "Noir Rim",
+     "location": [
+      2.5,
+      3.5,
+      3
+     ],
+     "look_at": "${target}",
+     "energy": 60,
+     "size": 0.5,
+     "temperature": 8000
+    }
+   },
+   {
+    "tool": "world_set",
+    "args": {
+     "color": "#020305",
+     "strength": 1
+    }
+   },
+   {
+    "tool": "volume_add",
+    "args": {
+     "kind": "fog",
+     "density": 0.012
+    }
+   }
+  ]
+ },
+ {
+  "name": "light_golden_hour",
+  "description": "Low warm sun with a real sky",
+  "params": {
+   "elevation": 6,
+   "rotation": 40
+  },
+  "steps": [
+   {
+    "tool": "world_set",
+    "args": {
+     "sky": true,
+     "sun_elevation": "${elevation}",
+     "sun_rotation": "${rotation}",
+     "strength": 0.12
+    }
+   }
+  ]
+ },
+ {
+  "name": "light_overcast",
+  "description": "Soft neutral daylight",
+  "steps": [
+   {
+    "tool": "world_set",
+    "args": {
+     "color": "#b9c4cf",
+     "strength": 1
+    }
+   },
+   {
+    "tool": "light_add",
+    "args": {
+     "type": "SUN",
+     "name": "Soft Sun",
+     "location": [
+      2,
+      -3,
+      8
+     ],
+     "energy": 1.2,
+     "size": 40
+    }
+   }
+  ]
+ },
+ {
+  "name": "light_neon_night",
+  "description": "Magenta and cyan sources on a dark set",
+  "params": {
+   "target": [
+    0,
+    0,
+    1
+   ]
+  },
+  "steps": [
+   {
+    "tool": "light_add",
+    "args": {
+     "type": "AREA",
+     "name": "Neon Pink",
+     "location": [
+      -3.5,
+      -2.5,
+      2.5
+     ],
+     "look_at": "${target}",
+     "energy": 350,
+     "color": "#ff2e93",
+     "size": 1.2
+    }
+   },
+   {
+    "tool": "light_add",
+    "args": {
+     "type": "AREA",
+     "name": "Neon Cyan",
+     "location": [
+      3.5,
+      -1,
+      2.5
+     ],
+     "look_at": "${target}",
+     "energy": 300,
+     "color": "#18c8ff",
+     "size": 1.2
+    }
+   },
+   {
+    "tool": "world_set",
+    "args": {
+     "color": "#05060c",
+     "strength": 1
+    }
+   }
+  ]
+ },
+ {
+  "name": "light_product",
+  "description": "Clean softbox studio on a seamless white sweep",
+  "params": {
+   "target": [
+    0,
+    0,
+    0.5
+   ]
+  },
+  "steps": [
+   {
+    "tool": "object_add",
+    "args": {
+     "shape": "plane",
+     "name": "Sweep",
+     "size": [
+      40,
+      40,
+      1
+     ],
+     "material": "matte_white"
+    }
+   },
+   {
+    "tool": "light_add",
+    "args": {
+     "type": "AREA",
+     "name": "Top Softbox",
+     "location": [
+      0,
+      -0.5,
+      5
+     ],
+     "look_at": "${target}",
+     "energy": 450,
+     "size": 4
+    }
+   },
+   {
+    "tool": "light_add",
+    "args": {
+     "type": "AREA",
+     "name": "Side Softbox",
+     "location": [
+      -4,
+      -2,
+      2.5
+     ],
+     "look_at": "${target}",
+     "energy": 180,
+     "size": 2.5
+    }
+   },
+   {
+    "tool": "world_set",
+    "args": {
+     "color": "#dfe3e8",
+     "strength": 0.5
+    }
+   }
+  ]
+ }
+]

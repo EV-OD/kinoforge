@@ -1,0 +1,219 @@
+[
+ {
+  "name": "look_cinematic",
+  "description": "Bloom, teal-orange balance, vignette and film grain on the 3D scene",
+  "params": {
+   "grain": 0.12
+  },
+  "steps": [
+   {
+    "tool": "comp_effect",
+    "args": {
+     "effect": "bloom",
+     "amount": 0.35
+    }
+   },
+   {
+    "tool": "comp_effect",
+    "args": {
+     "effect": "teal_orange",
+     "amount": 0.6
+    }
+   },
+   {
+    "tool": "comp_effect",
+    "args": {
+     "effect": "vignette",
+     "amount": 0.45
+    }
+   },
+   {
+    "tool": "comp_effect",
+    "args": {
+     "effect": "grain",
+     "amount": "${grain}"
+    }
+   }
+  ]
+ },
+ {
+  "name": "look_dream",
+  "description": "Heavy glow and lifted softness",
+  "steps": [
+   {
+    "tool": "comp_effect",
+    "args": {
+     "effect": "bloom",
+     "amount": 1,
+     "size": 0.9
+    }
+   },
+   {
+    "tool": "comp_effect",
+    "args": {
+     "effect": "saturation",
+     "amount": 0.9
+    }
+   }
+  ]
+ },
+ {
+  "name": "look_retro_game",
+  "description": "Chunky pixels with few colours",
+  "params": {
+   "pixel": 6
+  },
+  "steps": [
+   {
+    "tool": "comp_effect",
+    "args": {
+     "effect": "pixelate",
+     "amount": "${pixel}"
+    }
+   },
+   {
+    "tool": "comp_effect",
+    "args": {
+     "effect": "posterize",
+     "amount": 8
+    }
+   }
+  ]
+ },
+ {
+  "name": "look_painting",
+  "description": "Painterly brush strokes",
+  "steps": [
+   {
+    "tool": "comp_effect",
+    "args": {
+     "effect": "painterly",
+     "amount": 10
+    }
+   },
+   {
+    "tool": "comp_effect",
+    "args": {
+     "effect": "saturation",
+     "amount": 1.2
+    }
+   }
+  ]
+ },
+ {
+  "name": "look_toon",
+  "description": "Ink outlines over the 3D scene",
+  "params": {
+   "width": 0.02
+  },
+  "steps": [
+   {
+    "tool": "line_art",
+    "args": {
+     "width": "${width}"
+    }
+   }
+  ]
+ },
+ {
+  "name": "grade_cinema",
+  "description": "Teal shadows, warm highlights on a strip",
+  "params": {
+   "clip": null
+  },
+  "steps": [
+   {
+    "tool": "video_grade",
+    "args": {
+     "name": "${clip}",
+     "lift": [
+      0.93,
+      1,
+      1.05
+     ],
+     "gain": [
+      1.08,
+      1.01,
+      0.93
+     ],
+     "contrast": 8,
+     "saturation": 0.95
+    }
+   }
+  ]
+ },
+ {
+  "name": "grade_bw",
+  "description": "High contrast black and white on a strip",
+  "params": {
+   "clip": null
+  },
+  "steps": [
+   {
+    "tool": "video_grade",
+    "args": {
+     "name": "${clip}",
+     "saturation": 0,
+     "contrast": 18
+    }
+   }
+  ]
+ },
+ {
+  "name": "grade_vintage",
+  "description": "Faded warm film on a strip",
+  "params": {
+   "clip": null
+  },
+  "steps": [
+   {
+    "tool": "video_grade",
+    "args": {
+     "name": "${clip}",
+     "lift": [
+      1.08,
+      1.04,
+      1.0
+     ],
+     "gain": [
+      1.02,
+      0.98,
+      0.88
+     ],
+     "saturation": 0.8,
+     "contrast": -6
+    }
+   },
+   {
+    "tool": "video_effect",
+    "args": {
+     "name": "${clip}",
+     "effect": "grain",
+     "amount": 0.2
+    }
+   }
+  ]
+ },
+ {
+  "name": "grade_cold",
+  "description": "Cold thriller grade on a strip",
+  "params": {
+   "clip": null
+  },
+  "steps": [
+   {
+    "tool": "video_grade",
+    "args": {
+     "name": "${clip}",
+     "gamma": [
+      0.94,
+      0.99,
+      1.08
+     ],
+     "saturation": 0.75,
+     "contrast": 10
+    }
+   }
+  ]
+ }
+]

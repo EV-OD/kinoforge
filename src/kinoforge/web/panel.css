@@ -1,0 +1,3 @@
+/* Include from a plugin panel to match the editor. */
+@import "style.css";
+body { display: block; height: auto; overflow: auto; padding: 16px; background: var(--panel); }
