@@ -234,3 +234,16 @@ def test_bake_and_tone_map(kf, tmp_path):
     with pytest.raises(ToolError, match="no look"):
         kf.tone_map(look="Sparkly")
     assert bpy.context.scene.view_settings.exposure == 0
+
+
+def test_full_hand_stays_still(kf, mira):
+    """The free hand does the talking; the one with the cup does not."""
+    import bpy
+
+    from kinoforge.tools.performance import Rig, carrying
+
+    kf.object_add(shape="sphere", name="Cup", size=[.05, .05, .05])
+    kf.hold_object(character=mira, object="Cup", start=1, hand="L", blend=0)
+    assert carrying(Rig(bpy.data.objects[mira]).arm, 10, 50) == {"L"}
+    kf.hold_object(character=mira, object="Cup", start=1, end=20, hand="R", blend=0)
+    assert "R" not in carrying(Rig(bpy.data.objects[mira]).arm, 30, 50)

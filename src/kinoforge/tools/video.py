@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -242,6 +243,43 @@ def video_add_scene(scene: str, start: float | None = None, channel: int | None 
             x.channel = free_channel(x.left_handle, x.right_handle, 1)
             voices.append(x.name)
     return {**done(s), **({"dialogue": voices} if voices else {})}
+
+
+@tool("video")
+def video_bake_scene(name: str, path: str | None = None, samples: int | None = None,
+                     quality: Literal["draft", "good", "master"] = "master") -> dict:
+    """Render a live scene strip once and swap in the clip, so playback and every later export are fast. Voices, cuts and fades stay.
+
+    path: where the clip goes; defaults to the project's cache folder
+    samples: override the scene's render samples
+    quality: draft is half size, for a quick look
+    """
+    from .animation import fcurves
+    from .render import render_video
+
+    s = strip(name)
+    if s.type != "SCENE":
+        raise ToolError(f"'{name}' is a {s.type.lower()} strip. Only live scene strips can be baked")
+    sc, ch, a, b = s.scene, s.channel, s.left_handle, s.right_handle
+    at = round(s.content_start) - sc.frame_start  # timeline frame = scene frame + at
+    cam = sc.camera
+    sc.camera = s.scene_camera or cam
+    out = path or str(engine.cache / f"{name}-{time.time_ns()}.mp4")
+    try:
+        r = render_video(path=out, source=sc.name, start=a - at, end=b - 1 - at, quality=quality, samples=samples, wait=True)
+    finally:
+        sc.camera = cam
+    ed = edit_scene().sequence_editor
+    keep = (s.blend_type, s.blend_alpha)
+    m = ed.strips.new_movie(f"{name} baked", r["output"], free_channel(a, b, ch), a, fit_method="FIT")
+    mine = s.path_from_id("blend_alpha")
+    alpha = [tuple(k.co) for c in fcurves(edit_scene()) if c.data_path == mine for k in c.keyframe_points]
+    ed.strips.remove(s)
+    m.name, m.channel, (m.blend_type, m.blend_alpha) = name, ch, keep
+    for f, v in alpha:
+        m.blend_alpha = v
+        m.keyframe_insert("blend_alpha", frame=f)
+    return {**done(m), "clip": r["output"]}
 
 
 @tool("video")

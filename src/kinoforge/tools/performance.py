@@ -23,7 +23,7 @@ from ..core.motion import FWD, HANDS, IDENT, ArmPose, Rig, arm_track, ease, over
 from ..core.paths import HOME
 from ..core.registry import ToolError, tool
 from ..core.util import existing, obj, out_path, update, vec3
-from .animation import key
+from .animation import fcurves, key
 from .character import EXPRESSIONS, face_keys, face_rig, spread
 
 Style = Literal["natural", "happy", "sad", "tired", "sneaky", "confident", "old", "run"]
@@ -133,8 +133,6 @@ def base_face(arm, expression: str, strength: float) -> dict:
 
 
 def face_value(arm, name, frame):
-    from .animation import fcurves
-
     sk = obj(arm["kf_face"]).data.shape_keys
     f = next((f for f in fcurves(sk) if f.data_path == f'key_blocks["{name}"].value'), None)
     return f.evaluate(frame) if f else sk.key_blocks[name].value
@@ -378,8 +376,6 @@ def lay_idle(rig: Rig, f0: int, f1: int, energy=1.0, seed=0, blend=9, height=Non
             rows.setdefault(b, []).append(q)
         loc.append(tuple(rig.R["hips"].inverted() @ off))
     old = {b: rig.sample(b, f0) for b in rows}
-    from .animation import fcurves
-
     lc = {c.array_index: c for c in fcurves(arm) if c.data_path == 'pose.bones["hips"].location'}
     l0 = [lc[i].evaluate(f0) if i in lc else arm.pose.bones["hips"].location[i] for i in range(3)]
     for i in range(len(frames)):
@@ -395,8 +391,6 @@ def lay_idle(rig: Rig, f0: int, f1: int, energy=1.0, seed=0, blend=9, height=Non
 
 
 def root_state(rig: Rig, f):
-    from .animation import fcurves
-
     a = rig.arm
     out = []
     for path in ("location", "rotation_euler"):
@@ -687,11 +681,12 @@ def do_action(rig, action, start, target=None, seat_height=.45) -> int:
 
 @tool("performance")
 def hold_object(character: str, object: str, start: int, end: int | None = None, hand: Literal["L", "R", "both"] = "R",
-                offset: list[float] | None = None) -> dict:
+                offset: list[float] | None = None, blend: float = .15) -> dict:
     """Put an object in a character's hand from `start` until `end`; it follows the palm.
 
     hand: both = carried between the two hands
     offset: metres from the grip point, in world axes at the start
+    blend: seconds to travel into and out of the hand; 0 snaps, for a cut
     """
     rig, o = rigged(character), obj(object)
     c = o.constraints.new("COPY_LOCATION")
@@ -711,7 +706,8 @@ def hold_object(character: str, object: str, start: int, end: int | None = None,
     r = fps()
     for x in cs:
         full = x.influence
-        for f, v in ((start - .15 * r, 0), (start, full), *(((end, full), (end + .15 * r, 0)) if end else ())):
+        lead = max(blend * r, 1)
+        for f, v in ((start - lead, 0), (start, full), *(((end, full), (end + lead, 0)) if end else ())):
             x.influence = v
             key(x, "influence", f)
     update()
@@ -807,6 +803,18 @@ MEANING = [  # words that call for a particular gesture
 ]
 
 
+def carrying(arm, start: int, end: int) -> set:
+    """Hands that hold something at any point between two frames."""
+    out = set()
+    for o in bpy.context.scene.objects:
+        for c in o.constraints:
+            if c.name.startswith("hold ") and getattr(c, "target", None) == arm and c.subtarget:
+                cu = next((x for x in fcurves(o) if x.data_path == c.path_from_id("influence")), None)
+                if any((cu.evaluate(f) if cu else c.influence) > .4 for f in range(start, end + 1, 3)):
+                    out.add(c.subtarget[-1])
+    return out
+
+
 def do_speak(rig: Rig, text, audio, start, emotion, intensity, gestures, voice, speed, pitch, seed, strength) -> dict:
     arm = rig.arm
     r = fps()
@@ -879,8 +887,10 @@ def do_speak(rig: Rig, text, audio, start, emotion, intensity, gestures, voice, 
 
     overlay(rig, start, end, nod, 6, 8, additive=True)
     done = []
-    if gestures:
-        free, side = 0.0, "R"
+    full = carrying(rig.arm, start, end)
+    hands = [h for h in "RL" if h not in full]
+    if gestures and hands:  # nobody waves a full cup about: only a free hand talks
+        free, side = 0.0, hands[0]
         low = [w.lower() for w in words]
         for a in strong:
             if a["time"] < free or a["time"] > t[-1] - .15:
@@ -901,7 +911,7 @@ def do_speak(rig: Rig, text, audio, start, emotion, intensity, gestures, voice, 
             done.append({"word": a["word"], "gesture": g, "frame": f})
             free = (e - start) / r - .20
             if g == "beat":
-                side = "L" if side == "R" else "R"
+                side = hands[(hands.index(side) + 1) % len(hands)]
     if audio:
         remember_audio(audio, start)
     note_range(end)

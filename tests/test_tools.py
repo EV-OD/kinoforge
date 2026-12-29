@@ -381,7 +381,8 @@ def test_scene_in_edit(kf):
 
 
 def test_render_engines(kf, eng, can_eevee, tmp_path, monkeypatch):
-    monkeypatch.delenv("KINOFORGE_GPU")
+    if can_eevee:  # a hosted Mac's virtual GPU hangs Cycles as well
+        monkeypatch.delenv("KINOFORGE_GPU")
     eng.reset()  # picks up the real GPU if there is one
     kf.preset_apply(name="scene_starter")
     kf.preset_apply(name="look_cinematic")

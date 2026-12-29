@@ -8,3 +8,4 @@ build/
 *.blend1
 .DS_Store
 out/
+examples/*/out/

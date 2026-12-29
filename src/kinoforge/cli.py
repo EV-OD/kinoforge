@@ -1,6 +1,8 @@
 """Command line. Every tool is a command:
 
     kinoforge app [project.blend]                 open the editor
+    kinoforge serve [project.blend] [--port N]    studio without a window; prints its link
+    kinoforge stop                                stop the running studio
     kinoforge mcp                                 MCP server for AI agents
     kinoforge object_add --shape cube --material gold
     kinoforge -p film.blend render_still --path shot.png
@@ -181,6 +183,9 @@ def mcp_config() -> dict:
     return {"mcpServers": {"kinoforge": {"command": exe, "args": ["mcp"]} if exe else {"command": sys.executable, "args": ["-m", "kinoforge", "mcp"]}}}
 
 
+BUILTIN = {"app", "serve", "mcp", "mcp-config", "stop", "doctor", "tools", "help", "batch"}  # "run" hands --help to the script
+
+
 def main() -> None:
     argv = sys.argv[1:]
     project = None
@@ -189,6 +194,9 @@ def main() -> None:
     cmd, rest = (argv[0], argv[1:]) if argv else ("--help", [])
     if cmd in ("-h", "--help") or (cmd == "help" and not rest):
         print(__doc__)
+        return
+    if cmd in BUILTIN and {"-h", "--help"} & set(rest):
+        print("\n".join(x for x in __doc__.splitlines() if x.startswith("    kinoforge " + cmd + " ")) or __doc__)
         return
     if cmd in ("-V", "--version", "version"):
         print(__version__)
