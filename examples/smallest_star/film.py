@@ -1,6 +1,7 @@
 """The Smallest Star: a one-minute storybook film made only with KinoForge tools and a little set-building Python.
 
     kinoforge run examples/smallest_star/film.py                 # build, cut and render film.mp4
+    kinoforge run examples/smallest_star/film.py draft           # half size and rough, to judge timing and sound
     kinoforge run examples/smallest_star/film.py stills 60 300   # just look at some frames
 """
 
@@ -583,12 +584,15 @@ else:
     music = score.compose(OUT / "score.wav", marks, FPS)
     K.video_setup(width=1280, height=720, fps=FPS)
     K.video_add_scene(scene=S.name, start=0, name="Film")
-    print(K.video_bake_scene(name="Film", path=str(OUT / "picture.mp4"), samples=20))
+    draft = "draft" in sys.argv
+    tag = "_draft" if draft else ""
+    if "norender" not in sys.argv:
+        print(K.video_bake_scene(name="Film", path=str(OUT / f"picture{tag}.mp4"), samples=6 if draft else 20, quality="draft" if draft else "master"))
     K.video_add_audio(path=str(music), start=0, volume=.62, name="Score")
     K.video_add_text(text="The Smallest Star", start=1.0, duration=3.4, style="title", color="#fff1cf", fade=.8)
     K.video_add_text(text="The End", start=(END / FPS) - 4.4, duration=4.0, style="title", color="#fff1cf", fade=.9)
     K.video_fade(name="Film", fade_in=1.0, fade_out=1.2)
     K.project_save(path=str(OUT / "smallest_star.blend"))
     if "norender" not in sys.argv:
-        print(K.render_video(path=str(OUT / "the_smallest_star.mp4"), source="edit", quality="good", wait=True))
+        print(K.render_video(path=str(OUT / f"the_smallest_star{tag}.mp4"), source="edit", quality="draft" if draft else "good", wait=True))
 _ = frames
