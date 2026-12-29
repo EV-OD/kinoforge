@@ -215,13 +215,13 @@ def main() -> None:
             print(json.dumps(mcp_config(), indent=2))
             return
         if cmd == "stop":
-            from .core.paths import SESSION_FILE
+            from .core.paths import HOME, SESSION_FILE
 
             if not __import__("kinoforge.client", fromlist=["x"]).find_studio():
                 print("No studio is running")
                 return
             os.kill(json.loads(SESSION_FILE.read_text())["pid"], signal.SIGTERM)
-            print("Stopped. Unsaved work is in ~/.kinoforge/autosave")
+            print(f"Stopped. Unsaved work is in {HOME / 'autosave'}")
             return
         out = quiet_stdout()
 

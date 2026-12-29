@@ -24,6 +24,7 @@ input[type=color] { padding: 1px; height: 27px; }
 .grow { flex: 1; }
 .dim { color: var(--dim); }
 .row { display: flex; gap: 6px; align-items: center; }
+.row + .row.wrap, textarea + .row { margin-top: 6px; }
 .wrap { flex-wrap: wrap; }
 
 #top { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }

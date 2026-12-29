@@ -71,6 +71,10 @@ await kf.object_add({ shape: "cube", material: "gold" });
 | Video | timeline, trim, split, transitions, titles, subtitles, speed, grading, green screen, audio, live 3D shots |
 | Engine | any Blender setting, any operator, Python |
 
+## Example film
+
+[`examples/smallest_star`](examples/smallest_star/film.py) makes *The Smallest Star*, a 53-second storybook short: village, characters, acting, lip sync, camera work and an original synthesized score, all from two Python files. `kinoforge run examples/smallest_star/film.py` builds and renders it. The voices come from macOS `say`; use your own recordings (`speak --audio`) for anything you publish.
+
 ## Extend it
 
 You or an agent can add tools, presets, assets, render engines, editor panels and skills. They appear everywhere at once. See [docs/extending.md](docs/extending.md).
