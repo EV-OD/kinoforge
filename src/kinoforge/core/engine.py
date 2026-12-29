@@ -85,7 +85,7 @@ class Engine:
     def load_tools(self) -> None:
         import importlib
 
-        for m in ("scene", "objects", "materials", "lighting", "animation", "armature", "draw2d", "vfx",
+        for m in ("scene", "objects", "materials", "surfaces", "lighting", "animation", "armature", "character", "performance", "draw2d", "vfx",
                   "video", "render", "raw", "extend"):
             importlib.import_module(f"kinoforge.tools.{m}")
         from .plugins import plugins

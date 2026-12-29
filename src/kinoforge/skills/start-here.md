@@ -13,6 +13,7 @@ Conventions
 - Metres, Z up. The front of things faces -Y; cameras usually sit at negative Y.
 - Rotations in degrees. 3D animation in frames. `video_*` tools in seconds.
 - Primitives are 1 unit wide with the origin at the centre: a 2 m cube resting on the floor has location z = 1.
+- People: `character_stylized`, then `perform` (plain stage directions) or `speak`, `walk_to`, `gesture`, `look_at`. Read the acting skill first.
 - 2D canvas is 16 units wide, x right, y up; `layer` orders depth.
 - Every mutating call is an undo step; `undo` freely.
 

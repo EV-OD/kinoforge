@@ -15,9 +15,11 @@ jobs:
       matrix:
         include:
           - os: macos-15
+            env: { KF_NO_EEVEE: 1 }  # hosted Macs have no usable Metal GPU
           - os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 15
+    env: ${{ matrix.env || fromJSON('{}') }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -32,4 +34,4 @@ jobs:
       - run: uv run ruff check .
       - run: for f in src/kinoforge/web/*.js src/kinoforge/sdk/*.mjs; do node --check "$f"; done
       - name: Tests
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} uv run pytest -n 3
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} uv run pytest -v -n 3 -o faulthandler_timeout=150

@@ -221,6 +221,18 @@ function rigPanel(i, item) {
   }
   out.push(h("div", { class: "row wrap", style: "margin-top:8px" }, h("button", { onclick: async () => { const bones = await run("pose_get", { armature: arm, changed_only: false }); if (bones && await run("pose_set", { armature: arm, bones, frame: vp.frame })) toast(`Pose keyed at frame ${vp.frame}`); } }, "Key whole pose"), h("button", { onclick: () => run("pose_reset", { armature: arm }) }, "Rest pose"), h("button", { onclick: () => run("pose_mirror", { armature: arm }) }, "Mirror"),
     i.bones.some((x) => x.name === "thigh.L") && h("button", { onclick: (e) => popup(e.target, ["walk", "run", "sneak", "march"].map((style) => [style, () => run("walk_cycle", { armature: arm, style, start: S.frame_range[0], end: S.frame_range[1] })])) }, "Walk cycle")));
+  if (i.bones.some((x) => (x.name ?? x) === "index.1.L")) {
+    const line = h("textarea", { rows: 4, placeholder: 'walks to (1, -2), waves and says "Hello there!"', "aria-label": "Stage directions", style: "width:100%" });
+    line.addEventListener("keydown", (e) => e.stopPropagation());
+    const at = () => vp.frame;
+    out.push(h("h2", {}, "Act"), line, h("div", { class: "row wrap" },
+      h("button", { class: "primary", onclick: () => line.value.trim() && run("perform", { character: arm, script: line.value, start: at() }) }, "Perform"),
+      h("button", { onclick: () => line.value.trim() && run("speak", { character: arm, text: line.value.replaceAll('"', ""), start: at() }) }, "Speak")),
+      h("div", { class: "row wrap" },
+        h("button", { onclick: (e) => popup(e.target, ["neutral", "happy", "joy", "tender", "wonder", "surprised", "thinking", "determined", "mischief", "sad", "afraid", "angry", "disgusted", "sleepy"].map((expression) => [expression, () => run("face_set", { character: arm, expression, frame: at() })])) }, "Expression"),
+        h("button", { onclick: (e) => popup(e.target, ["wave", "offer", "heart", "think", "shrug", "explain", "cheer", "clap", "stop", "beckon", "thumbs_up", "point_up", "plead", "hips", "gasp", "salute"].map((name) => [name.replaceAll("_", " "), () => run("gesture", { character: arm, name, start: at() })])) }, "Gesture"),
+        h("button", { onclick: (e) => popup(e.target, ["jump", "crouch", "sit", "stand_up", "nod", "shake_head", "bow", "sigh", "tilt_head"].map((action) => [action.replaceAll("_", " "), () => run("body_action", { character: arm, action, start: at() })])) }, "Action")));
+  }
   return out;
 }
 

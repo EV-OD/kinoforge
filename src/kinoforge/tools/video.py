@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Literal
@@ -217,10 +218,11 @@ def video_add_image(path: str, duration: float = 4, start: float | None = None, 
 
 @tool("video")
 def video_add_scene(scene: str, start: float | None = None, channel: int | None = None, camera: str | None = None,
-                    name: str | None = None) -> dict:
+                    name: str | None = None, dialogue: bool = True) -> dict:
     """Cut a 3D/2D scene into the edit as a live shot. It re-renders with whatever engine that scene uses.
 
     camera: override the scene's camera for this shot
+    dialogue: also lay in the voices from speak and perform, in sync
     """
     sc = find(bpy.data.scenes, scene, "scene")
     if sc == edit_scene():
@@ -232,7 +234,14 @@ def video_add_scene(scene: str, start: float | None = None, channel: int | None 
     s = edit_scene().sequence_editor.strips.new_scene(name or scene, sc, ch, a)
     if camera:
         s.scene_camera = find(bpy.data.objects, camera, "camera")
-    return done(s)
+    voices = []
+    for v in json.loads(sc.get("kf_audio", "[]")) if dialogue else []:
+        at = s.left_handle + v["frame"] - sc.frame_start
+        if at < s.right_handle and Path(v["path"]).exists():
+            x = edit_scene().sequence_editor.strips.new_sound(f"{s.name} voice", v["path"], 100, at)
+            x.channel = free_channel(x.left_handle, x.right_handle, 1)
+            voices.append(x.name)
+    return {**done(s), **({"dialogue": voices} if voices else {})}
 
 
 @tool("video")

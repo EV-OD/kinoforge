@@ -1,0 +1,842 @@
+"""Stylised characters: sculpted face with expressions, hair, body, hands with real fingers, clothes."""
+
+from __future__ import annotations
+
+import math
+from typing import Literal
+
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+from ..core import figure as fg
+from ..core.figure import Part, ball, gauss, grid, smooth, tube
+from ..core.registry import ToolError, tool
+from ..core.util import color as rgba
+from ..core.util import link, obj, select_only, update, vec3
+from .animation import key
+
+FINGERS = ("thumb", "index", "middle", "ring", "pinky")
+AGES = {  # heads tall, shoulder, hip, torso depth, limb thickness, eye size, jaw, face extras
+    "child": dict(heads=4.3, shoulder=.098, hip=.062, girth=1.0, limb=1.02, eye=.134, width=.43, jaw=.25, nose=.66, brow=.6, neck=.035, sink=.055),
+    "teen": dict(heads=5.2, shoulder=.102, hip=.062, girth=.88, limb=.90, eye=.123, width=.41, jaw=.29, nose=.9, brow=.8, neck=.032, sink=.055),
+    "adult": dict(heads=5.9, shoulder=.110, hip=.062, girth=.92, limb=.92, eye=.114, width=.40, jaw=.29, nose=1.0, brow=1.0, neck=.034, sink=.048),
+    "elder": dict(heads=5.4, shoulder=.104, hip=.060, girth=1.0, limb=.86, eye=.104, width=.41, jaw=.26, nose=1.45, brow=1.5, neck=.033, sink=.055),
+}
+BUILDS = {"slim": (.90, .90), "average": (1, 1), "strong": (1.10, 1.22), "round": (1.38, 1.14)}
+ARM = math.radians(42)  # modelling pose; the rest pose has the arms down
+
+
+def joints(a: dict, height: float) -> dict:
+    """Joint positions in metres, arms out in the modelling pose. Left side only (+x)."""
+    hh = height / a["heads"]
+    L = (height - hh) / (1 - a["sink"])
+    sh = np.array([a["shoulder"] * L, 0, .876 * L])
+    d = np.array([math.sin(ARM), 0, -math.cos(ARM)])
+    el = sh + d * .185 * L + (0, .004 * L, 0)
+    wr = el + d * .165 * L + (0, -.012 * L, 0)
+    return {"L": L, "head_h": hh, "hips": .545 * L, "waist": .62 * L, "chest": .725 * L, "neck": .915 * L, "chin": L,
+            "shoulder": sh, "elbow": el, "wrist": wr, "arm_dir": d,
+            "hip": np.array([a["hip"] * L, 0, .530 * L]), "knee": np.array([a["hip"] * L * 1.02, -.006 * L, .295 * L]),
+            "ankle": np.array([a["hip"] * L * 1.02, .006 * L, .055 * L]),
+            "ball": np.array([a["hip"] * L * 1.10, -.078 * L, .016 * L]), "toe": np.array([a["hip"] * L * 1.12, -.120 * L, .014 * L])}
+
+
+def finger_layout(j: dict, scale: float):
+    """Joint chains for the left hand: name -> 4 points, with radii."""
+    L, d = j["L"], j["arm_dir"]
+    n = np.array([-math.cos(ARM), 0, -math.sin(ARM)])  # palm faces the body
+    t = np.array([0, -1.0, 0])
+    u = .108 * L * scale  # hand length
+    w = j["wrist"]
+    out = {}
+    for name, across, start, ln, r, spread in (("index", .125, .50, .47, .049, .10), ("middle", .030, .52, .52, .050, .02),
+                                               ("ring", -.068, .50, .48, .047, -.06), ("pinky", -.158, .455, .39, .041, -.16)):
+        p0 = w + d * u * start + t * u * across
+        dr = fg.unit(d + t * spread + n * .06)
+        out[name] = ([p0, p0 + dr * u * ln * .44, p0 + fg.unit(dr + n * .10) * u * ln * .74, p0 + fg.unit(dr + n * .16) * u * ln],
+                     [r * u, r * u * .95, r * u * .88, r * u * .72])
+    p0 = w + d * u * .13 + t * u * .10 + n * u * .035
+    p1 = p0 + fg.unit(d * .74 + t * .72 + n * .22) * u * .25
+    p2 = p1 + fg.unit(d * .88 + t * .48 + n * .16) * u * .19
+    p3 = p2 + fg.unit(d * .95 + t * .30 + n * .10) * u * .16
+    out["thumb"] = ([p0, p1, p2, p3], [.062 * u, .056 * u, .053 * u, .042 * u])
+    return out, u, d, n, t
+
+
+def mirror(p):
+    return np.asarray(p, float) * (-1, 1, 1)
+
+
+def build_mesh(name: str, part: Part, mats: list, arm=None):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(part.v.tolist(), [], part.f)
+    me.polygons.foreach_set("material_index", part.mat)
+    me.polygons.foreach_set("use_smooth", [True] * len(part.f))
+    loops = np.zeros(len(me.loops), int)
+    me.loops.foreach_get("vertex_index", loops)
+    me.uv_layers.new(name="UVMap").data.foreach_set("uv", part.uv[loops].ravel())
+    me.color_attributes.new("tint", "FLOAT_COLOR", "POINT").data.foreach_set("color", part.tint.ravel())
+    for m in mats:
+        me.materials.append(m)
+    me.validate()
+    o = link(bpy.data.objects.new(name, me))
+    if part.keys:
+        o.shape_key_add(name="Basis")
+        for k, d in part.keys.items():
+            kb = o.shape_key_add(name=k, from_mix=False)
+            kb.data.foreach_set("co", (part.v + d).ravel())
+            kb.value = 0
+            kb.slider_min = -.5
+            kb.slider_max = 1.5
+    if arm:
+        o.parent = arm
+    return o
+
+
+def fuse(name: str, parts: list[Part], mats: list, voxel: float, steps=8, shape=None):
+    """Union overlapping solids into one smooth skin."""
+    o = build_mesh(name, Part.join(parts), mats)
+    o.data.remesh_voxel_size = voxel
+    select_only(o)
+    bpy.ops.object.voxel_remesh()
+    me = o.data
+    v = np.zeros(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", v)
+    e = np.zeros(len(me.edges) * 2, int)
+    me.edges.foreach_get("vertices", e)
+    v = fg.smooth_mesh(v.reshape(-1, 3), e.reshape(-1, 2), steps)
+    if shape:
+        v = shape(v)
+    me.vertices.foreach_set("co", v.ravel())
+    me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+    me.polygons.foreach_set("material_index", [0] * len(me.polygons))
+    if "tint" not in me.color_attributes:
+        me.color_attributes.new("tint", "FLOAT_COLOR", "POINT")
+    box_uv(me, v)
+    me.update()
+    return o, v
+
+
+def box_uv(me, v, size=1.0):
+    """Metre-scaled box projection, so texture maps tile evenly on any body part."""
+    if not me.uv_layers:
+        me.uv_layers.new(name="UVMap")
+    n = np.zeros(len(me.polygons) * 3)
+    me.polygons.foreach_get("normal", n)
+    tot = np.zeros(len(me.polygons), int)
+    me.polygons.foreach_get("loop_total", tot)
+    ax = np.repeat(np.argmax(abs(n.reshape(-1, 3)), 1), tot)
+    lp = np.zeros(len(me.loops), int)
+    me.loops.foreach_get("vertex_index", lp)
+    p = v[lp] / size
+    uv = np.where((ax == 0)[:, None], p[:, [1, 2]], np.where((ax == 1)[:, None], p[:, [0, 2]], p[:, [0, 1]]))
+    me.uv_layers[0].data.foreach_set("uv", uv.ravel())
+
+
+def skin_to(o, arm, weights: dict, relax=0):
+    names = list(weights)
+    w = np.stack([weights[n] for n in names], 1)
+    w = w / w.sum(1, keepdims=True).clip(1e-9)
+    if relax:  # spread the blend over neighbouring vertices so joints bend without pinching
+        e = np.zeros(len(o.data.edges) * 2, int)
+        o.data.edges.foreach_get("vertices", e)
+        e = e.reshape(-1, 2)
+        deg = np.bincount(e.ravel(), minlength=len(w)).clip(1)[:, None]
+        for _ in range(relax):
+            m = np.stack([np.bincount(e[:, 0], w[e[:, 1], i], len(w)) + np.bincount(e[:, 1], w[e[:, 0], i], len(w)) for i in range(w.shape[1])], 1)
+            w = .4 * w + .6 * m / deg
+    top = np.sort(w, 1)[:, -min(4, w.shape[1])][:, None]
+    w = np.where(w >= top, w, 0)
+    w /= w.sum(1, keepdims=True).clip(1e-9)
+    for i, n in enumerate(names):
+        g = o.vertex_groups.new(name=n)
+        q = np.round(w[:, i], 2)
+        for val in np.unique(q[q > 0]):
+            g.add(np.nonzero(q == val)[0].tolist(), float(val), "REPLACE")
+    o.parent = arm
+    m = o.modifiers.new("Armature", "ARMATURE")
+    m.object = arm
+    m.use_deform_preserve_volume = True
+
+
+def near(v, segs, power=7):
+    """Weights by distance to bones, each scaled by how thick the body is there."""
+    return {n: 1 / np.maximum(fg.seg_dist(v, np.asarray(a, float), np.asarray(b, float)) / r, .12) ** power for n, (a, b, r) in segs.items()}
+
+
+# ---- materials
+
+def surface_material(name, base, rough=.6, *, kind="cloth", blush=None, lips=None, scale=1.0):
+    from .materials import ensure, principled
+
+    mat = bpy.data.materials.get(name)
+    if mat:
+        return mat
+    mat = ensure(name, {"color": base, "roughness": rough})
+    nt, b = mat.node_tree, principled(mat)
+    N, link_ = nt.nodes, nt.links.new
+
+    def node(t, **inp):
+        n = N.new(t)
+        for k, v in inp.items():
+            n.inputs[k.replace("_", " ")].default_value = v
+        return n
+
+    co = node("ShaderNodeTexCoord")
+    if kind == "skin":
+        at = node("ShaderNodeVertexColor")
+        at.layer_name = "tint"
+        sep = node("ShaderNodeSeparateColor")
+        link_(at.outputs[0], sep.inputs[0])
+        prev = None
+        for ch, c in ((0, blush), (1, lips), (2, None)):
+            m = N.new("ShaderNodeMix")
+            m.data_type = "RGBA"
+            A, B, out = m.inputs[6], m.inputs[7], m.outputs[2]
+            dark = tuple(x * k for x, k in zip(rgba(base)[:3], (.52, .36, .32)))
+            B.default_value = rgba(c) if c else (*dark, 1)
+            if prev:
+                link_(prev, A)
+            else:
+                A.default_value = rgba(base)
+            link_(sep.outputs[ch], m.inputs[0])
+            prev = out
+        link_(prev, b.inputs["Base Color"])
+        r = node("ShaderNodeMapRange")
+        r.inputs[3].default_value, r.inputs[4].default_value = rough, .30
+        link_(sep.outputs[1], r.inputs[0])
+        link_(r.outputs[0], b.inputs["Roughness"])
+        b.inputs["Subsurface Weight"].default_value = .22
+        b.inputs["Subsurface Radius"].default_value = (1, .30, .16)
+        b.inputs["Subsurface Scale"].default_value = .018 * scale
+        b.inputs["Specular IOR Level"].default_value = .38
+        tex, strength, dist = node("ShaderNodeTexNoise", Scale=420 / scale, Detail=3.0), .10, .0012
+        link_(co.outputs["Object"], tex.inputs[0])
+        h = tex.outputs[0]
+    elif kind == "hair":
+        mp = node("ShaderNodeMapping")
+        mp.inputs["Scale"].default_value = (46, 1.4, 1)
+        link_(co.outputs["UV"], mp.inputs[0])
+        tex, strength, dist = node("ShaderNodeTexNoise", Scale=1.0, Detail=5.0), .55, .004
+        link_(mp.outputs[0], tex.inputs[0])
+        ramp = node("ShaderNodeMix")
+        ramp.data_type = "RGBA"
+        c = rgba(base)
+        ramp.inputs[6].default_value = (*[x * .45 for x in c[:3]], 1)
+        ramp.inputs[7].default_value = (*[min(1, x * 1.45 + .01) for x in c[:3]], 1)
+        link_(tex.outputs[0], ramp.inputs[0])
+        link_(ramp.outputs[2], b.inputs["Base Color"])
+        b.inputs["Specular IOR Level"].default_value = .55
+        b.inputs["Coat Weight"].default_value = .12
+        b.inputs["Coat Roughness"].default_value = .35
+        h = tex.outputs[0]
+    elif kind == "leather":
+        tex, strength, dist = node("ShaderNodeTexVoronoi", Scale=260.0 / scale), .22, .0015
+        link_(co.outputs["Object"], tex.inputs[0])
+        h = tex.outputs[0]
+        b.inputs["Coat Weight"].default_value = .15
+    else:  # woven or knitted cloth: two crossed waves make the thread normal map
+        mp = node("ShaderNodeMapping")
+        k = (260 if kind == "cloth" else 95) / scale
+        mp.inputs["Scale"].default_value = (k, k, k)
+        link_(co.outputs["UV"], mp.inputs[0])
+        waves = []
+        for d in ("X", "Y"):
+            w = node("ShaderNodeTexWave", Scale=.5, Distortion=.6 if kind == "cloth" else 2.2, Detail=1.0)
+            w.bands_direction = d
+            link_(mp.outputs[0], w.inputs[0])
+            waves.append(w)
+        mx = node("ShaderNodeMath")
+        mx.operation = "MAXIMUM" if kind == "cloth" else "MULTIPLY"
+        link_(waves[0].outputs["Factor"], mx.inputs[0])
+        link_(waves[1].outputs["Factor"], mx.inputs[1])
+        h, strength, dist = mx.outputs[0], .30 if kind == "cloth" else .6, .0016 if kind == "cloth" else .004
+        big = node("ShaderNodeTexNoise", Scale=9.0 / scale, Detail=3.0)
+        link_(co.outputs["Object"], big.inputs[0])
+        v = node("ShaderNodeHueSaturation")
+        v.inputs["Color"].default_value = rgba(base)
+        r = node("ShaderNodeMapRange")
+        r.inputs[3].default_value, r.inputs[4].default_value = .78, 1.18
+        link_(big.outputs[0], r.inputs[0])
+        link_(r.outputs[0], v.inputs["Value"])
+        link_(v.outputs[0], b.inputs["Base Color"])
+        b.inputs["Sheen Weight"].default_value = .35
+        b.inputs["Sheen Roughness"].default_value = .45
+        b.inputs["Specular IOR Level"].default_value = .2
+    bump = node("ShaderNodeBump", Strength=strength, Distance=dist)
+    bump.name = "Detail"
+    link_(h, bump.inputs["Height"])
+    link_(bump.outputs[0], b.inputs["Normal"])
+    return mat
+
+
+def eye_material(name, iris):
+    from .materials import ensure, principled
+
+    mat = ensure(name, {"color": "#ffffff", "roughness": .25, "coat": 1.0, "coat_roughness": .02})
+    nt, b = mat.node_tree, principled(mat)
+    N, link_ = nt.nodes, nt.links.new
+    at = N.new("ShaderNodeVertexColor")
+    at.layer_name = "tint"
+    sep = N.new("ShaderNodeSeparateColor")
+    link_(at.outputs[0], sep.inputs[0])
+    ramp = N.new("ShaderNodeValToRGB")
+    e = ramp.color_ramp.elements
+    c = np.array(rgba(iris)[:3])
+    stops = [(0, (.003,) * 3), (.228, (.003,) * 3), (.252, c * .30), (.40, c * 1.25 + .02), (.505, c * .55), (.545, c * .06),
+             (.60, (.80, .77, .74)), (1, (.72, .62, .58))]
+    e[0].position, e[1].position = 0, 1
+    for p, _ in stops[1:-1]:
+        e.new(p)
+    for el, (p, col) in zip(e, stops):
+        el.position, el.color = p, (*col, 1)
+    # radial fibres
+    tex = N.new("ShaderNodeTexNoise")
+    tex.inputs["Scale"].default_value = 26
+    comb = N.new("ShaderNodeCombineXYZ")
+    link_(sep.outputs[1], comb.inputs[0])
+    link_(sep.outputs[2], comb.inputs[1])
+    link_(comb.outputs[0], tex.inputs[0])
+    m = N.new("ShaderNodeMath")
+    m.operation = "MULTIPLY_ADD"
+    m.inputs[1].default_value, m.inputs[2].default_value = .07, -.035
+    link_(tex.outputs[0], m.inputs[0])
+    add = N.new("ShaderNodeMath")
+    link_(sep.outputs[0], add.inputs[0])
+    link_(m.outputs[0], add.inputs[1])
+    link_(add.outputs[0], ramp.inputs[0])
+    link_(ramp.outputs[0], b.inputs["Base Color"])
+    b.inputs["Subsurface Weight"].default_value = 0
+    return mat
+
+
+def eyeball(r: float) -> Part:
+    """Sphere with a cornea bulge; its pole looks along -Y. tint.r = angle from the pupil."""
+    n, m = 40, 34
+    a = np.concatenate([np.linspace(.004, .75, 22), np.linspace(.82, math.pi - .02, m - 22)])[:, None]
+    t = np.linspace(0, math.tau, n, endpoint=False)[None]
+    rad = r * (1 + .045 * gauss(a / .42))
+    v = np.stack(np.broadcast_arrays(rad * np.sin(a) * np.cos(t), -rad * np.cos(a), rad * np.sin(a) * np.sin(t)), -1)
+    p = grid(v, closed=True, caps=True)
+    A, T = (np.broadcast_to(x, (m, n)).ravel() for x in (a, t))
+    p.tint = np.stack([np.clip(A / 1.17, 0, 1), .5 + .5 * np.cos(T), .5 + .5 * np.sin(T), np.ones(m * n)], -1)
+    return p
+
+
+# ---- the tool
+
+@tool("character")
+def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"] = "adult",
+                       build: Literal["slim", "average", "strong", "round"] = "average", height: float | None = None,
+                       skin: str = "#e8b48f", hair: Literal["short", "bob", "long", "bun", "pigtails", "curly", "bald"] = "short",
+                       hair_color: str = "#4a2a18", eyes: str = "#5a7d3a",
+                       outfit: Literal["dress", "shirt", "sweater", "coat"] = "shirt", colors: dict | None = None,
+                       extras: list[str] | None = None, face: dict | None = None, location: list[float] | None = None,
+                       rotation: float = 0, seed: int = 1) -> dict:
+    """Create a complete animated-film style character: sculpted face, eyes, hair, body, five-finger hands, clothes, rig and 23 facial controls. Faces -Y.
+
+    height: metres; default suits the age
+    colors: {"top":"#..","bottom":"#..","shoes":"#..","accent":"#.."}; dress and coat use top and accent
+    extras: any of scarf, glasses, beard, belt, freckles, lashes
+    face: fine control, e.g. {"nose":1.3,"jaw":0.35,"eye_size":0.12,"eye_spacing":0.165,"cheeks":1.2,"chin":1,"lips":1,"mouth_width":0.105,"brow":1,"ears":1,"width":0.41,"wrinkles":0.5,"eye_open":1}
+    rotation: heading in degrees
+    seed: varies the hair
+    """
+    if name in bpy.data.objects:
+        raise ToolError(f"'{name}' already exists. Pick another name or delete it first")
+    extras = set(extras or [])
+    if bad := extras - {"scarf", "glasses", "beard", "belt", "freckles", "lashes"}:
+        raise ToolError(f"Unknown extras: {', '.join(bad)}. Available: scarf, glasses, beard, belt, freckles, lashes")
+    if bad := set(face or {}) - set(fg.DEFAULT_FACE):
+        raise ToolError(f"Unknown face settings: {', '.join(bad)}. Available: {', '.join(fg.DEFAULT_FACE)}")
+    a = AGES[age]
+    g, limb = BUILDS[build]
+    g, limb = g * a["girth"], limb * a["limb"]
+    H = height or {"child": 1.15, "teen": 1.55, "adult": 1.72, "elder": 1.62}[age]
+    j = joints(a, H)
+    L, hh = j["L"], j["head_h"]
+    cols = {"top": "#3f6f8f", "bottom": "#3b3a45", "shoes": "#5a3422", "accent": "#d8b25a", **(colors or {})}
+    rng = np.random.default_rng(seed)
+    old_active = bpy.context.scene.frame_current
+
+    # materials
+    sc = np.array(rgba(skin)[:3])
+    blush = [float(x) for x in sc * (1.0, .50, .46)]
+    lipc = [float(x) for x in (sc * (.86, .46, .44) if "beard" not in extras and age != "elder" else sc * (.90, .62, .58))]
+    m_skin = surface_material(f"{name} skin", skin, .50, kind="skin", blush=blush, lips=lipc, scale=H / 1.7)
+    m_mouth = surface_material(f"{name} mouth", "#4a0f14", .45, kind="leather")
+    m_hair = surface_material(f"{name} hair", hair_color, .42, kind="hair")
+    from .materials import ensure
+
+    m_lash = ensure(f"{name} lashes", {"color": "#160d0a", "roughness": .7})
+    m_teeth = ensure(f"{name} teeth", {"color": "#f4efe6", "roughness": .22, "subsurface": .1})
+    m_tongue = ensure(f"{name} tongue", {"color": "#b8464a", "roughness": .35, "subsurface": .2})
+    m_accent = surface_material(f"{name} accent", cols["accent"], .7)
+    m_top = surface_material(f"{name} top", cols["top"], .85, kind="knit" if outfit == "sweater" else "cloth")
+    m_bottom = surface_material(f"{name} bottom", cols["bottom"], .85)
+    m_shoes = surface_material(f"{name} shoes", cols["shoes"], .45, kind="leather")
+
+    # rig, in the modelling pose
+    from .armature import edit_bones
+
+    arm = link(bpy.data.objects.new(name, bpy.data.armatures.new(name)))
+    arm.show_in_front = True
+    cz = L * (1 - a["sink"])  # chin height
+    hz = .5 * hh + cz
+    bones = [("hips", None, (0, 0, j["hips"]), (0, 0, j["waist"])), ("spine", "hips", None, (0, 0, j["chest"])),
+             ("chest", "spine", None, (0, 0, j["neck"])), ("neck", "chest", None, (0, -.004 * L, cz + .06 * hh)),
+             ("head", "neck", None, (0, -.004 * L, hz + .45 * hh))]
+    fl, u, d, n, t = finger_layout(j, {"child": .98}.get(age, 1.04))
+    for s, m in (("L", lambda p: np.asarray(p, float)), ("R", mirror)):
+        sh = j["shoulder"]
+        kn = j["wrist"] + d * u * .50
+        bones += [(f"shoulder.{s}", "chest", m((.018 * L, 0, sh[2] + .006 * L)), m(sh)), (f"upper_arm.{s}", f"shoulder.{s}", None, m(j["elbow"])),
+                  (f"forearm.{s}", f"upper_arm.{s}", None, m(j["wrist"])), (f"hand.{s}", f"forearm.{s}", None, m(kn))]
+        for fn in FINGERS:
+            pts = fl[fn][0]
+            for i in range(3):
+                bones.append((f"{fn}.{i + 1}.{s}", f"hand.{s}" if i == 0 else f"{fn}.{i}.{s}", m(pts[i]), m(pts[i + 1])))
+        bones += [(f"thigh.{s}", "hips", m(j["hip"]), m(j["knee"])), (f"shin.{s}", f"thigh.{s}", None, m(j["ankle"])),
+                  (f"foot.{s}", f"shin.{s}", None, m(j["ball"])), (f"toe.{s}", f"foot.{s}", None, m(j["toe"]))]
+    fparams = {"width": a["width"], "jaw": a["jaw"], "nose": a["nose"], "brow": a["brow"], "eye_size": a["eye"],
+               "wrinkles": .8 if age == "elder" else 0, **(face or {})}
+    head = fg.Head(**fparams)
+    org = np.array([0, -.02 * hh, L * (1 - a["sink"])])  # chin height, head slightly forward
+
+    def hw(v):
+        return org + np.asarray(v) * hh
+
+    for s, sg in (("L", 1), ("R", -1)):
+        c = hw(head.eye_center(sg))
+        bones.append((f"eye.{s}", "head", c, c + (0, -.12 * hh, 0)))
+    ends = {}
+    spec = []
+    for bn, par, h_, t_ in bones:
+        b = {"name": bn, "tail": [float(x) for x in t_]}
+        if par:
+            b["parent"] = par
+        if h_ is not None:
+            b["head"] = [float(x) for x in h_]
+        else:
+            b["connect"] = True
+        ends[bn] = (np.asarray(h_ if h_ is not None else ends[par][1], float), np.asarray(t_, float))
+        spec.append(b)
+    edit_bones(arm, spec)
+    select_only(arm)
+    bpy.ops.object.mode_set(mode="EDIT")
+    for eb in arm.data.edit_bones:
+        side = eb.name[-1]
+        if eb.name.split(".")[0] in FINGERS:
+            z = Vector(n if side == "L" else mirror(n))
+            if eb.name.startswith("thumb"):
+                z = (z + Vector((0, 1.1, 0))).normalized()
+            eb.align_roll(z)
+        elif eb.name.split(".")[0] in ("upper_arm", "forearm", "hand", "thigh", "shin"):
+            eb.align_roll((0, 1, 0))
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    made = []
+
+    def add(o, w, relax=0):
+        skin_to(o, arm, w, relax)
+        made.append(o)
+
+    seg = {k: v for k, v in ends.items()}
+    # head
+    parts = [head.mesh()]
+    for sg in (1, -1):
+        parts += [*head.lids(sg), head.brow(sg, {"elder": 1.7, "child": .75}.get(age, 1)), head.ear(sg)]
+    parts += head.teeth()
+    parts += fg.hair(head, hair, rng)
+    if "beard" in extras:
+        parts += fg.beard(head, rng)
+    if "glasses" in extras:
+        for sg in (1, -1):
+            c = head.eye_center(sg) + (0, -head.p["eye_size"] * 1.55, -.01)
+            th = np.linspace(0, math.tau, 33)
+            r = head.p["eye_size"] * 1.12
+            parts.append(tube(c + r * np.stack([np.cos(th), .12 * np.cos(th) ** 2, np.sin(th)], -1), .009, n=8, caps=False, mat=7))
+            tip = head.base(np.array(sg * 1.7), np.array(-.05)) + (sg * .02, .02, 0)
+            parts.append(tube(np.stack([c + (sg * r, .015, 0), c + (sg * (r + .05), .12, 0), tip]), .008, n=8, mat=7))
+        c = head.eye_center(1) + (0, -head.p["eye_size"] * 1.55, 0)
+        x = np.linspace(-1, 1, 7) * (c[0] - head.p["eye_size"] * 1.1)
+        parts.append(tube(np.stack([x, np.full(7, c[1]), c[2] + .02 * (1 - (x / x[-1]) ** 2)], -1), .008, n=8, mat=7))
+    hp = Part.join(parts)
+    # neck, same skin
+    nr = a["neck"] * L * (1.12 if build == "strong" else 1.2 if build == "round" else 1)
+    nk = tube([(0, .010 * L, .86 * L), (0, .008 * L, .91 * L), (0, .006 * L, cz + .02 * hh), (0, .010 * L, cz + .20 * hh)],
+              [nr * 1.35, nr * 1.05, nr, nr * 1.05], n=28)
+    hp.v = hw(hp.v)
+    hp.keys = {k: v * hh for k, v in hp.keys.items()}
+    if "freckles" in extras:
+        fr = np.zeros(len(hp.v))
+        for _ in range(34):
+            q = hw(head.at(rng.normal(0, .15), .315 + rng.normal(0, .035)))
+            fr = np.maximum(fr, gauss(np.linalg.norm(hp.v - q, axis=1) / (.0075 * hh * rng.uniform(.7, 1.2))))
+        hp.tint[:, 2] = np.maximum(hp.tint[:, 2], fr * .38)
+    whole = Part.join([hp, nk])
+    face_o = build_mesh(f"{name} face", whole, [m_skin, m_mouth, m_hair, m_lash, m_teeth, m_tongue, m_accent,
+                                                ensure(f"{name} frames", {"color": "#2a1c14", "roughness": .3})])
+    zz = whole.v[:, 2]
+    isneck = np.arange(len(whole.v)) >= len(hp.v)
+    k = np.where(isneck, smooth(.93 * L, cz + .12 * hh, zz), 1.0)
+    low = np.where(isneck, 1 - smooth(.87 * L, .93 * L, zz), 0.0)
+    add(face_o, {"head": k, "neck": (1 - k) * (1 - low), "chest": (1 - k) * low})
+    # eyes ride their own bones, so look_at can aim them
+    m_eye = eye_material(f"{name} iris", eyes)
+    for s, sg in (("L", 1), ("R", -1)):
+        p = eyeball(head.p["eye_size"] * hh)
+        p.v += hw(head.eye_center(sg))
+        o = build_mesh(f"{name} eye.{s}", p, [m_eye])
+        add(o, {f"eye.{s}": np.ones(len(p.v))})
+
+    # hands and arms
+    sleeve_long = outfit != "dress"
+    for s, sg in (("L", 1), ("R", -1)):
+        ps = [tube([j["shoulder"], (j["shoulder"] + j["elbow"]) / 2, j["elbow"], j["elbow"] * .6 + j["wrist"] * .4, j["wrist"], j["wrist"] + d * u * .12],
+                   np.array([.024, .025, .021, .021, .0165, .017] if sleeve_long else [.029, .030, .024, .0245, .0165, .017]) * L * limb, flat=[1, 1, 1, 1, .86, .72], n=22, up=n)]
+        w = j["wrist"]
+        for fn in FINGERS:
+            pts, rr = fl[fn]
+            ps.append(tube(pts, np.array(rr) * (1 + .5 * (limb - 1)), n=14, up=n))
+            if fn != "thumb":  # metacarpals make the palm
+                ps.append(tube([w + d * u * .06 + (pts[0] - w) * .12, w + (pts[0] - w) * .55 + n * u * .01, pts[0]],
+                               np.array([.085, .082, .060]) * u, flat=.85, n=14, up=n))
+        ps.append(tube([w + d * u * .14 + t * u * .06 + n * u * .02, w + d * u * .30 + t * u * .15 + n * u * .03], np.array([.085, .078]) * u, n=14, up=n))
+        ps.append(tube([w + d * u * .15 - t * u * .10 + n * u * .02, w + d * u * .36 - t * u * .14 + n * u * .015], np.array([.070, .060]) * u, flat=.8, n=14, up=n))
+        if sg < 0:
+            for p in ps:
+                p.v = mirror(p.v)
+                p.f = [f[::-1] for f in p.f]
+        o, v = fuse(f"{name} arm.{s}", ps, [m_skin], u / 58, steps=5)
+        segs = {f"upper_arm.{s}": (*seg[f"upper_arm.{s}"], .03 * L), f"forearm.{s}": (*seg[f"forearm.{s}"], .024 * L),
+                f"hand.{s}": (*seg[f"hand.{s}"], .20 * u)}
+        for fn in FINGERS:
+            for i in (1, 2, 3):
+                segs[f"{fn}.{i}.{s}"] = (*seg[f"{fn}.{i}.{s}"], fl[fn][1][i - 1] * 1.15)
+        W = near(v, segs, 9)
+        along = (v * (sg, 1, 1) - w) @ d / u  # fingers never pull on the wrist or each other's knuckle rows
+        for kn in W:
+            if kn.split(".")[0] in FINGERS[1:]:
+                W[kn] = W[kn] * smooth(.40, .54, along)
+            elif kn.startswith("thumb"):
+                W[kn] = W[kn] * smooth(.06, .20, along)
+            elif kn.startswith(("upper", "fore")):
+                W[kn] = W[kn] * (1 - smooth(-.10, .14, along)) + 1e-9
+        # knuckle and fingertip colour
+        blushv = np.zeros(len(v))
+        for fn in FINGERS:
+            tip = fl[fn][0][3] * (sg, 1, 1)
+            blushv = np.maximum(blushv, .5 * gauss(np.linalg.norm(v - tip, axis=1) / (.10 * u)))
+        o.data.color_attributes["tint"].data.foreach_set("color", np.stack([blushv, blushv * 0, blushv * 0, np.ones(len(v))], -1).ravel())
+        add(o, W)
+
+    # legs
+    lt = {"dress": m_bottom if (colors or {}).get("bottom") else m_skin}.get(outfit, m_bottom)
+    trousers = outfit != "dress"
+    puff = 1.22 if trousers else .92
+    ps = []
+    for sg in (1, -1):
+        pts = [j["hip"] + (0, .004 * L, .02 * L), (j["hip"] + j["knee"]) / 2, j["knee"], j["knee"] * .62 + j["ankle"] * .38 + (0, .010 * L, 0),
+               j["ankle"] + (0, .002 * L, .012 * L if trousers else 0)]
+        rr = np.array([.052 if trousers else .056, .046, .034, .034, .0235]) * L * limb * puff
+        if trousers:
+            rr[3:] = np.maximum(rr[3:], .033 * L * limb)
+        p = tube(np.asarray(pts) * (sg, 1, 1), rr, n=26)
+        ps.append(p)
+    pelvis = ball((0, .006 * L, .555 * L), np.array([a["hip"] * 1.62 * (.6 + .4 * g), .058 * g, .060]) * L)
+    ps.append(pelvis)
+
+    def folds(v):
+        """Cloth creases behind the knees and at the ankles."""
+        if not trousers:
+            return v
+        cx = np.sign(v[:, 0]) * j["hip"][0]
+        o_ = np.stack([v[:, 0] - cx, v[:, 1], np.zeros(len(v))], -1)
+        z = v[:, 2] / L
+        turn = np.arctan2(o_[:, 1], o_[:, 0])
+        wv = np.sin(z * 130 + 2.2 * np.sin(turn + 1) + 1.7 * np.sin(turn * 2 + z * 40)) * (.0032 * gauss((z - .095) / .035) + .0016 * gauss((z - .295) / .03))
+        return v + fg.unit(o_) * (wv * L)[:, None] * smooth(.52, .45, z)[:, None]
+
+    o, v = fuse(f"{name} legs", ps, [lt], L / 190, steps=6, shape=folds)
+    segs = {f"{b}.{s}": (*seg[f"{b}.{s}"], r * L) for s in "LR" for b, r in (("thigh", .055), ("shin", .038))}
+    W = near(v, segs, 7)
+    for s, sg in (("L", 1), ("R", -1)):
+        for b in ("thigh", "shin"):
+            W[f"{b}.{s}"] = W[f"{b}.{s}"] * smooth(-.012 * L, .012 * L, v[:, 0] * sg)
+    tot = sum(W.values())
+    W = {kn: x / tot for kn, x in W.items()}
+    up = smooth(.485 * L, .565 * L, v[:, 2])
+    W = {kn: x * (1 - up) for kn, x in W.items()} | {"hips": up}
+    add(o, W, 8)
+
+    # shoes
+    for s, sg in (("L", 1), ("R", -1)):
+        an, bl, to = j["ankle"], j["ball"], j["toe"]
+        heel = np.array([an[0], an[1] + .030 * L, .024 * L])
+        fat = 1 + .4 * (limb - 1)
+        ps = [tube([heel, [an[0], -.02 * L, .030 * L], bl + (0, 0, .010 * L), to + (0, .008 * L, .008 * L)], np.array([.0275, .0285, .0335, .0285]) * L * fat, flat=[1, 1, .78, .74], n=24, up=(0, 0, 1)),
+              tube([[an[0], an[1] + .008 * L, .035 * L], an + (0, .002 * L, .030 * L)], np.array([.031, .032]) * L * fat, n=24),
+              tube([heel * (1, 1, 0) + (0, .003 * L, .010 * L), [an[0], -.03 * L, .010 * L], bl * (1, 1, 0) + (0, 0, .010 * L), to * (1, 1, 0) + (0, .004 * L, .010 * L)], np.array([.029, .029, .036, .031]) * L * fat, flat=.34, n=24, up=(0, 0, 1))]
+        if sg < 0:
+            for p in ps:
+                p.v = mirror(p.v)
+                p.f = [f[::-1] for f in p.f]
+        o, v = fuse(f"{name} shoe.{s}", ps, [m_shoes], L / 260, steps=5,
+                    shape=lambda v: np.stack([v[:, 0], v[:, 1], np.maximum(v[:, 2], .001 * L)], -1))
+        kb = smooth(bl[1] + .016 * L, bl[1] - .012 * L, v[:, 1])
+        ka = smooth(.066 * L, .098 * L, v[:, 2])
+        add(o, {f"toe.{s}": kb * (1 - ka), f"foot.{s}": (1 - kb) * (1 - ka), f"shin.{s}": ka})
+
+    # torso garment with sleeves
+    slack = {"dress": 1.0, "shirt": 1.06, "sweater": 1.16, "coat": 1.14}[outfit]
+    hemz = {"dress": .60, "shirt": .505, "sweater": .515, "coat": .56}[outfit]
+    sw = a["shoulder"]
+    prof = [(hemz, a["hip"] * 1.55 * g, .062 * g), (.60, .080 * g, .057 * g), (.665, .076 * g, .055 * g), (.74, .084 * g, .060 * g), (.81, .090 * (.5 + .5 * g), .059 * g),
+            (.865, sw * .86, .050), (.905, sw * .52, .040), (.928, .040, .034)]
+    if age == "child" or build == "round":
+        prof[1] = (.60, .084 * g, .064 * g)
+        prof[2] = (.665, .084 * g, .066 * g)
+    if outfit == "dress":
+        prof[0] = (.585, prof[1][1], prof[1][2])
+    if outfit in ("shirt", "sweater"):  # clear the trousers
+        w_ = (a["hip"] + .056 * limb * 1.22 + .008) / slack
+        prof[0] = (hemz, w_, .078 * max(g, limb) / slack)
+        prof.append((.565, w_ * .98, .075 * max(g, limb) / slack))
+        prof[1] = (.612, max(prof[1][1], w_ * .80), max(prof[1][2], .066))
+    prof = sorted(prof)
+    pz = np.array([p[0] for p in prof])
+    ts = np.linspace(pz[0], pz[-1], 26)
+    wx, wy = (np.interp(ts, pz, [p[i] for p in prof]) * slack for i in (1, 2))
+    th = np.linspace(0, math.tau, 40, endpoint=False)
+    ring = np.stack([np.stack([np.sign(np.cos(th)) * abs(np.cos(th)) ** .9 * x, np.sin(th) * y * np.where(np.sin(th) < 0, 1.05, .95) + .006, np.full(40, z)], -1)
+                     for x, y, z in zip(wx, wy, ts)]) * L
+    ps = [grid(ring, closed=True, caps=True)]
+    cuff = .90 if sleeve_long else .34
+    for sg in (1, -1):
+        sp = j["shoulder"]
+        e0 = sp + (j["elbow"] - sp) * (cuff / .5 if cuff < .5 else 1)
+        if sleeve_long:
+            pts = [sp * (.72, 1, 1) + (0, 0, -.004 * L), sp, (sp + j["elbow"]) / 2, j["elbow"], j["elbow"] * .5 + j["wrist"] * .5, j["elbow"] * .06 + j["wrist"] * .94]
+            rr = np.array([.032, .035, .034, .030, .027, .0235]) * L * (limb * .6 + .4 * slack) * (1.10 if slack > 1.1 else 1)
+        else:
+            pts = [sp * (.72, 1, 1), sp + (0, 0, .001 * L), sp * .5 + e0 * .5, e0]
+            rr = np.array([.030, .037, .043, .0335]) * L * limb
+        p = tube(np.asarray(pts), rr, n=24, up=n)
+        if sg < 0:
+            p.v = mirror(p.v)
+            p.f = [f[::-1] for f in p.f]
+        ps.append(p)
+
+    def creases(v):
+        z, x = v[:, 2] / L, v[:, 0] / L
+        w1 = np.sin(z * 150 + 5 * np.sin(x * 40) + 14 * v[:, 1] / L) * .0022 * gauss((z - .63) / .05) * (outfit != "dress")
+        ax = np.stack([abs(v[:, 0]), v[:, 1], v[:, 2]], -1)
+        al = (ax - j["shoulder"]) @ d / L
+        off = np.linalg.norm(ax - (j["shoulder"] + d * (al * L)[:, None]), axis=1) / L
+        on = smooth(.075, .05, off) * smooth(.02, .05, al)
+        w2 = np.sin(al * 125 + 2.4 * np.sin(v[:, 1] / L * 55 + 1) + 1.5 * np.sin(v[:, 1] / L * 90 + al * 60)) * (.0026 * gauss((al - .185) / .035) + .0026 * gauss((al - .315) / .028)) * on
+        c = np.where((on > .3)[:, None], ax - (j["shoulder"] + d * (al * L)[:, None]), ax * (1, 1, 0)) * np.stack([np.sign(v[:, 0]), np.ones(len(v)), np.ones(len(v))], -1)
+        return v + fg.unit(c) * ((w1 + w2) * L)[:, None]
+
+    o, v = fuse(f"{name} top", ps, [m_top], L / 210, steps=7, shape=creases)
+    segs = {"spine": ((0, 0, j["waist"]), (0, 0, j["chest"]), .075 * L), "chest": ((0, 0, j["chest"]), (0, 0, j["neck"]), .085 * L), "hips": ((0, 0, .5 * L), (0, 0, j["waist"]), .075 * L)}
+    for s in "LR":
+        segs[f"upper_arm.{s}"] = (*seg[f"upper_arm.{s}"], .040 * L)
+        segs[f"forearm.{s}"] = (*seg[f"forearm.{s}"], .034 * L)
+    W = near(v, segs, 6)
+    for s, sg in (("L", 1), ("R", -1)):  # shoulder blend follows the sleeve axis
+        al = (v * (sg, 1, 1) - j["shoulder"]) @ d / L
+        ax = np.linalg.norm(v * (sg, 1, 1) - j["shoulder"] - d * (al * L)[:, None], axis=1) / L
+        out = smooth(-.030, .030, al) * smooth(.075, .055, ax) * (v[:, 0] * sg > sw * L * .55)
+        W[f"upper_arm.{s}"] = W[f"upper_arm.{s}"] * out
+        W[f"forearm.{s}"] = W[f"forearm.{s}"] * out
+        for b in ("spine", "chest", "hips"):
+            W[b] = W[b] * (1 - smooth(.015, .060, al) * (out > .5))
+    add(o, W, 14)
+
+    # skirt, coat tails, collar and trims: open cloth lofts
+    trims = []
+
+    def loft(rows, mat=0, thick=.004):
+        """Cloth shell with an inner side."""
+        rows = np.asarray(rows)
+        c = rows.mean(1, keepdims=True) * (1, 1, 0)
+        out = fg.unit((rows - c) * (1, 1, 0))
+        inner = rows - out * thick * L
+        return grid(np.concatenate([rows, inner[::-1]]), closed=True, mat=mat)
+
+    if outfit in ("dress", "coat"):
+        nn = 120
+        th = np.linspace(0, math.tau, nn, endpoint=False)
+        z0, z1 = (.632, .245 if age != "child" else .27) if outfit == "dress" else (.60, .33)
+        flare = 1.0 if outfit == "dress" else .42
+        base = np.array([np.interp(z0, pz, [p[i] for p in prof]) for i in (1, 2)]) * slack * 1.03
+        rows = []
+        for q in np.linspace(0, 1, 34):
+            grow = flare * (.105 * q ** .75 + .045 * q ** 2)
+            pl = (.010 if outfit == "dress" else .004) * smooth(0, .5, q) * (1 + q)
+            rad = 1 + 0 * th
+            wob = pl * np.sin(13 * th + .6 * np.sin(3 * th)) + .4 * pl * np.sin(7 * th + 1.3)
+            x, y = np.cos(th) * (base[0] + grow + wob), np.sin(th) * (base[1] + grow + wob) + .006
+            rows.append(np.stack([x, y, (z0 - (z0 - z1) * q) * rad + .004 * np.sin(5 * th + .5) * q], -1) * L)
+        trims.append(loft(rows, 0))
+        if outfit == "dress":  # contrast hem band
+            band = np.asarray(rows)[-5:].copy()
+            cc = fg.unit(band * (1, 1, 0))
+            trims.append(loft(band + cc * .0025 * L, 1, .003))
+    if "belt" in extras or outfit in ("dress",):
+        z = .622 if outfit == "dress" else .60
+        th = np.linspace(0, math.tau, 48, endpoint=False)
+        b = [np.interp(z, pz, [p[i] for p in prof]) * slack * 1.07 for i in (1, 2)]
+        prof_ = [(-.013, .0), (-.011, .004), (.011, .004), (.013, .0)]
+        trims.append(loft([np.stack([np.cos(th) * (b[0] + e), np.sin(th) * (b[1] + e) + .006, np.full(48, z - q)], -1) * L for q, e in prof_], 1))
+    if outfit in ("shirt", "coat", "dress"):  # collar
+        th = np.linspace(-math.pi / 2 + .20, math.pi * 1.5 - .20, 40)
+        rin, big = nr / L * 1.16, {"coat": 1.5}.get(outfit, 1.0)
+        rows = []
+        for q, (e, dz) in enumerate([(0, .0), (.002, .013), (.009, .018), (.026 * big, .004), (.036 * big, -.010 * big), (.034 * big, -.012 * big), (.022, .000)]):
+            tip = 1 + .25 * (q in (3, 4, 5)) * gauss((abs(th - math.pi / 2) - math.pi + .2) / .5)
+            rows.append(np.stack([np.cos(th) * (rin + e * tip) * 1.04, np.sin(th) * (rin + e * tip) + .008, .926 + dz * np.ones(40) - .010 * (np.sin(th) < 0) * -np.sin(th)], -1) * L)
+        trims.append(grid(np.asarray(rows), mat=1 if outfit == "dress" else 0))
+    if outfit == "sweater":
+        th = np.linspace(0, math.tau, 40)
+        rin = nr / L * 1.25
+        trims.append(tube(np.stack([np.cos(th) * rin, np.sin(th) * rin + .006, np.full(40, .930) + .004 * np.sin(th)], -1) * L, .0125 * L, n=12, caps=False, mat=0))
+    if outfit in ("shirt", "coat"):
+        for q in np.linspace(.60, .86, 5):
+            y = -np.interp(q, ts, wy) * 1.05 + .004
+            trims.append(ball((0, y * L, q * L), np.array([.0062, .0030, .0062]) * L, 12, 8, mat=2))
+    if "scarf" in extras:
+        th = np.linspace(0, math.tau * 1.55, 70)
+        r0 = nr / L * 1.45
+        pts = np.stack([np.sin(th) * (r0 + .004 * np.sin(th * 3)), -np.cos(th) * (r0 + .004) + .004, .934 + .010 * np.sin(th * .62) + .005 * np.sin(th * 2.3)], -1) * L
+        trims.append(tube(pts, .0215 * L, flat=.72, n=16, up=(0, 0, 1), mat=1))
+        s_ = np.linspace(0, 1, 16)
+        for sx, ln in ((.030, .185), (.050, .150)):
+            yy = -np.interp(.92 - s_ * ln, ts, wy, right=.06) * 1.10 - .016
+            pts = np.stack([sx + .010 * np.sin(s_ * 4), np.minimum(yy, -.050), .925 - s_ * ln], -1) * L
+            trims.append(tube(pts, .021 * L * np.interp(s_, [0, .2, 1], [.7, 1, 1.15]), flat=.26, n=14, mat=1))
+    if trims:
+        tp = Part.join(trims)
+        o = build_mesh(f"{name} trims", tp, [m_top, m_accent, ensure(f"{name} buttons", {"color": cols["accent"], "roughness": .3, "coat": .5})])
+        z, x = tp.v[:, 2] / L, tp.v[:, 0] / L
+        down = smooth(.56, .36, z) * .92
+        lr = smooth(-.055, .055, x)
+        ch = smooth(.70, .78, z)
+        nkw = smooth(.925, .950, z) * .5
+        sp = smooth(.60, .655, z) * (1 - ch)
+        hp_ = 1 - np.maximum(down, 0) - ch - sp
+        kneew = smooth(.33, .25, z) * .25 * down
+        add(o, {"hips": np.clip(hp_, 0, 1), "spine": sp, "chest": ch * (1 - nkw), "neck": ch * nkw, "thigh.L": (down - kneew) * lr, "thigh.R": (down - kneew) * (1 - lr),
+                "shin.L": kneew * lr, "shin.R": kneew * (1 - lr)})
+
+    # bring the arms down and make that the rest pose
+    update()
+    for s, sg in (("L", 1), ("R", -1)):
+        pb = arm.pose.bones[f"upper_arm.{s}"]
+        h = pb.head.copy()
+        turn = Matrix.Translation(h) @ Matrix.Rotation(sg * (ARM - math.radians(11)), 4, "Y") @ Matrix.Translation(-h)
+        pb.matrix = turn @ pb.matrix
+        update()
+    for o in made:
+        if not any(g_.name.startswith(("upper_arm", "forearm", "hand")) for g_ in o.vertex_groups):
+            continue
+        select_only(o)
+        bpy.ops.object.modifier_apply(modifier="Armature")
+        m = o.modifiers.new("Armature", "ARMATURE")
+        m.object, m.use_deform_preserve_volume = arm, True
+    select_only(arm)
+    bpy.ops.object.mode_set(mode="POSE")
+    bpy.ops.pose.armature_apply(selected=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for pb in arm.pose.bones:
+        pb.rotation_mode = "XYZ"
+    arm["kf_character"] = 1
+    arm["kf_face"] = face_o.name
+    arm["kf_height"] = H
+    arm.location = vec3(location)
+    arm.rotation_euler.z = math.radians(rotation)
+    bpy.context.scene.frame_current = old_active
+    update()
+    return {"character": name, "height": H, "objects": [o.name for o in made], "bones": len(arm.data.bones),
+            "face_controls": list(face_o.data.shape_keys.key_blocks.keys())[1:], "head_center": [round(float(x), 3) for x in hw((0, 0, .5))],
+            "next": "face_set, look_at, speak, walk_to, gesture, perform"}
+
+
+# ---- the face
+
+EXPRESSIONS = {
+    "neutral": {},
+    "happy": {"smile": .85, "squint": .30, "brow_up": .25},
+    "joy": {"smile": 1.0, "jaw_open": .42, "squint": .45, "brow_up": .55, "upper_up": .25},
+    "sad": {"frown": .75, "brow_sad": 1.0, "squint": .25},
+    "angry": {"brow_angry": 1.1, "squint": .45, "frown": .40, "upper_up": .15, "press": .3},
+    "surprised": {"brow_up": 1.1, "eyes_wide": 1.0, "jaw_open": .42, "round": .30},
+    "afraid": {"brow_sad": .9, "brow_up": .6, "eyes_wide": .85, "wide": .45, "jaw_open": .15},
+    "disgusted": {"upper_up": .9, "squint": .55, "brow_angry": .55, "frown": .35},
+    "thinking": {"brow_up.L": .75, "brow_angry": .25, "squint.R": .35, "press": .25, "smile.R": .20},
+    "tender": {"smile": .45, "brow_sad": .45, "squint": .22},
+    "determined": {"brow_angry": .65, "press": .55, "squint": .25},
+    "wonder": {"brow_up": .8, "eyes_wide": .65, "jaw_open": .20, "smile": .35},
+    "mischief": {"smile.L": 1.0, "smile.R": .30, "brow_up.L": .8, "brow_angry": .35, "squint": .3},
+    "sleepy": {"blink": .55, "brow_up": .25},
+}
+MOUTHS = {"smile", "frown", "jaw_open", "wide", "round", "press", "f_lip", "upper_up", "puff", "part", "tongue_up"}
+
+
+def face_rig(name: str):
+    a = obj(name, "ARMATURE")
+    if "kf_face" not in a:
+        raise ToolError(f"'{name}' has no face. Create it with character_stylized")
+    return a
+
+
+def face_keys(arm) -> dict:
+    return {k.name: k for k in obj(arm["kf_face"]).data.shape_keys.key_blocks[1:]}
+
+
+def spread(values: dict, blocks: dict) -> dict:
+    """'smile' drives smile.L and smile.R."""
+    out = {}
+    for k, v in values.items():
+        hits = [k] if k in blocks else [f"{k}.L", f"{k}.R"]
+        if hits[0] not in blocks:
+            raise ToolError(f"No facial control '{k}'. Available: {', '.join(sorted({b.split('.')[0] for b in blocks}))} (add .L or .R for one side)")
+        for h in hits:
+            out[h] = max(out.get(h, 0), float(v)) if k != h else float(v)
+    return out
+
+
+@tool("character")
+def face_set(character: str, expression: str | None = None, values: dict | None = None, strength: float = 1,
+             frame: int | None = None, blend: int = 6) -> dict:
+    """Set a facial expression, optionally keyframed so it eases in over `blend` frames before `frame`.
+
+    expression: neutral, happy, joy, sad, angry, surprised, afraid, disgusted, thinking, tender, determined, wonder, mischief, sleepy
+    values: individual controls 0-1, e.g. {"smile.L":0.6,"brow_up":0.4,"blink":1}
+    """
+    arm = face_rig(character)
+    blocks = face_keys(arm)
+    if expression and expression not in EXPRESSIONS:
+        raise ToolError(f"No expression '{expression}'. Available: {', '.join(EXPRESSIONS)}")
+    want = dict.fromkeys(blocks, 0.0) if expression else {}
+    want |= spread({k: v * strength for k, v in EXPRESSIONS.get(expression or "neutral", {}).items()}, blocks)
+    want |= spread(values or {}, blocks)
+    s = bpy.context.scene
+    now = s.frame_current
+    if frame is not None:
+        s.frame_set(frame - blend)
+        before = {k: blocks[k].value for k in want}
+        for k, v in before.items():
+            blocks[k].value = v
+            key(blocks[k], "value", frame - blend)
+    for k, v in want.items():
+        blocks[k].value = v
+        if frame is not None:
+            key(blocks[k], "value", frame)
+    if frame is not None:
+        s.frame_set(now)
+    update()
+    return {"character": character, "set": {k: round(v, 2) for k, v in want.items() if v}, "frame": frame}

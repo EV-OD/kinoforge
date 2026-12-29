@@ -44,8 +44,9 @@ kinoforge help animate
 ```python
 from kinoforge.client import connect
 kf = connect()
-kf.character_create(name="Hero")
-kf.walk_cycle(armature="Hero", style="sneak")
+kf.character_stylized(name="Hero", age="adult", hair="curly", outfit="coat", extras=["scarf"])
+kf.perform(character="Hero", script='walks to (0, -3), waves and says "We made it home."')
+kf.camera_add(location=[1.5, -7, 1.4], look_at=[0, -2, 1])
 kf.render_video(path="walk.mp4", source="scene")
 ```
 
@@ -61,9 +62,10 @@ await kf.object_add({ shape: "cube", material: "gold" });
 | Area | Tools for |
 |---|---|
 | 3D | primitives, meshes, curves, text, modifiers, booleans, scatter, import and export of glTF, FBX, USD, OBJ, Alembic, SVG, BVH, Gaussian splats |
-| Look | PBR materials and presets, textures, node graphs, lights, sky, HDRI, cameras, depth of field, camera moves |
+| Look | PBR materials and presets, generated or imported map sets (color, normal, displacement, roughness, AO), map baking, tone mapping, node graphs, lights, sky, HDRI, cameras, depth of field, camera moves |
 | Animation | keyframes on any property, easing, motion presets, paths, shape keys, drivers, noise |
-| Characters | rigged humanoid, custom armatures, skinning, posing, IK, walk cycles, mocap transfer |
+| Characters | stylized people (face, hair, clothes, five-finger hands, 22 facial controls), custom armatures, skinning, posing, IK, mocap transfer |
+| Performance | lip sync from a recorded or synthetic voice, stage directions to acting, foot-locked walking in 8 styles, hand gestures and shapes, gaze, blinking, sitting, jumping, picking things up |
 | 2D | Grease Pencil drawing, flat shapes and text, picture cards, cutout rigs, ink outlines |
 | VFX | particles, rigid bodies, cloth, forces, fire, smoke, clouds, ocean, post effects, keying, CG over footage |
 | Video | timeline, trim, split, transitions, titles, subtitles, speed, grading, green screen, audio, live 3D shots |
@@ -77,6 +79,8 @@ You or an agent can add tools, presets, assets, render engines, editor panels an
 
 - No motion tracking tool yet. Blender's tracker needs its own interface; you can open any KinoForge project in Blender.
 - Fire, smoke and clouds are procedural volumes, not fluid simulations.
+- Lip sync aligns best with clear English and a transcript. Other languages work from the audio alone, less exactly.
+- Without recorded audio, speech uses the computer's own voice (macOS `say`, Linux `espeak-ng` or Piper). Check that voice's licence before publishing a film with it.
 - EEVEE on Linux needs a GPU or a software OpenGL/Vulkan driver, even without a display. Cycles runs on anything.
 - Plugins, scripts and the `python` tool run with your user's permissions. Install only code you trust. The editor's server listens on this computer only and needs a per-session token.
 
