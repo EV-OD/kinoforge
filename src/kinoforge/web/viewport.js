@@ -101,6 +101,7 @@ export function draw() {
   }
   for (const i of st.items) {
     if (i.h) continue;
+    if (throughCam() && i.n !== st.editor.selected) continue; // the framed picture stays clean
     const sel = i.n === st.editor.selected, c = sel ? "#f4c430" : "#e6e6e4", p = L.to(pos(i));
     if (i.b && sel) {
       const [x0, y0, z0, x1, y1, z1] = i.b, q = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => xf(i.m, [n & 1 ? x1 : x0, n & 2 ? y1 : y0, n & 4 ? z1 : z0]));
