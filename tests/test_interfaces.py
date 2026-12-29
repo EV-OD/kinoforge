@@ -26,7 +26,9 @@ def studio(home):
     for line in p.stdout:
         if line.startswith("http"):
             break
-    yield json.load(open(home["KINOFORGE_HOME"] + "/session.json"))
+    s = json.load(open(home["KINOFORGE_HOME"] + "/session.json"))
+    yield s
+    subprocess.run([*KF, "object_add", "cube", "--name", "Unsaved"], env=home, check=True, capture_output=True, timeout=60)
     p.terminate()
     assert p.wait(20) == 0
     assert not os.path.exists(home["KINOFORGE_HOME"] + "/session.json")

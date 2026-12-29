@@ -1004,7 +1004,7 @@ def parse(script: str, me: str) -> list[dict]:
                 elif low in ("she", "he", "they", "it", me.lower(), "and"):
                     continue
                 else:
-                    raise ToolError(f"Can't act out '{c}'. Verbs IDENT know: walk/run/sneak/skip to, turn, look at, point at, reach, wave, say \"...\", nod, shake head, "
+                    raise ToolError(f"Can't act out '{c}'. Verbs I know: walk/run/sneak/skip to, turn, look at, point at, reach, wave, say \"...\", nod, shake head, "
                                     "shrug, think, clap, cheer, gasp, offer, bow, sigh, jump, crouch, sit, stand up, pick up, smile, laugh, cry, wait 2 seconds")
             if mood:
                 a["mood"] = mood
