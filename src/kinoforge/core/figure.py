@@ -24,13 +24,14 @@ def unit(v):
 class Part:
     """A mesh with per-face material index, UVs, tint colours and shape-key offsets."""
 
-    def __init__(self, v, f, mat=0, uv=None, tint=None, keys=None):
+    def __init__(self, v, f, mat=0, uv=None, tint=None, keys=None, wrap=0.0):
         self.v = np.asarray(v, float)
         self.f = [tuple(int(i) for i in x) for x in f]
         self.mat = list(mat) if isinstance(mat, (list, tuple, np.ndarray)) else [mat] * len(self.f)
         self.uv = np.zeros((len(self.v), 2)) if uv is None else np.asarray(uv, float)
         self.tint = np.zeros((len(self.v), 4)) if tint is None else np.asarray(tint, float)
         self.keys = keys or {}
+        self.wrap = np.full(len(self.v), wrap)  # where u repeats round a closed shape, so textures cross the seam cleanly
 
     @staticmethod
     def join(parts: list[Part]) -> Part:
@@ -43,6 +44,7 @@ class Part:
         out.v = np.vstack([p.v for p in parts])
         out.uv = np.vstack([p.uv for p in parts])
         out.tint = np.vstack([p.tint for p in parts])
+        out.wrap = np.concatenate([p.wrap for p in parts])
         out.keys = {k: np.vstack([p.keys.get(k, np.zeros_like(p.v)) for p in parts]) for k in sorted(names)}
         return out
 
@@ -110,7 +112,7 @@ def ball(center, size, n=24, m=16, mat=0) -> Part:
 
 DEFAULT_FACE = {
     "width": .41, "depth": .45, "jaw": .30, "cheeks": 1.0, "chin": 1.0, "nose": 1.0, "nose_width": 1.0, "mouth_width": .105,
-    "lips": 1.0, "eye_size": .118, "eye_spacing": .170, "eye_height": .455, "eye_open": 1.0, "ears": 1.0, "brow": 1.0,
+    "lips": 1.0, "round": .35, "eye_size": .118, "eye_spacing": .170, "eye_height": .455, "eye_open": 1.0, "ears": 1.0, "brow": 1.0,
     "wrinkles": 0.0,
 }
 MOUTH_Z, NOSE_Z = .20, .325
@@ -120,12 +122,20 @@ class Head:
     def __init__(self, **face):
         self.p = {**DEFAULT_FACE, **face}
 
+    def half(self, z, ce):
+        """Half width at height z. `round` fills the jaw out, so the face ends in a soft curve and not in a point."""
+        p, t = self.p, np.clip((.5 - z) / .5, 0, 1)
+        full = np.maximum(ce, 1e-6) ** (1 - .42 * p["round"] * smooth(0, .75, t))
+        return p["width"] * full * (1 - p["jaw"] * t ** 1.5) * (1 + (.10 - .02 * p["round"]) * gauss((z - .30) / .16))
+
     def base(self, az, el):
         p = self.p
-        x, y, z = np.sin(az) * np.cos(el), -np.cos(az) * np.cos(el), np.sin(el)
+        ce = np.cos(el)
+        x, y, z = np.sin(az), -np.cos(az) * ce, np.sin(el)
         Z = .5 + .5 * z
         t = np.clip((.5 - Z) / .5, 0, 1)
-        X = x * p["width"] * (1 - p["jaw"] * t ** 1.5) * (1 + .10 * gauss((Z - .30) / .16))
+        X = x * self.half(Z, ce)
+        y = np.where(y < 0, -np.cos(az) * np.maximum(ce, 1e-6) ** (1 - .22 * p["round"] * smooth(0, .8, t)), y)
         Y = np.where(y < 0, y * p["depth"] * (1 - .10 * t ** 2), y * p["depth"] * 1.08 * (1 - .28 * t ** 1.2))
         Z = Z + .22 * smooth(-.25, .9, y) * smooth(.45, 0, Z)
         return np.stack(np.broadcast_arrays(X, Y, Z), -1)
@@ -136,20 +146,27 @@ class Head:
         x, z, front = v[..., 0], v[..., 2], smooth(.05, -.55, v[..., 1] / p["depth"])
         ax, ex, ez = abs(x), p["eye_spacing"], p["eye_height"]
         d = np.zeros_like(x)
-        d -= .040 * gauss((ax - ex) / .105, (z - ez) / .085)  # sockets
+        rnd = p["round"]
+        d -= .036 * gauss((ax - ex) / .105, (z - ez) / .085)  # sockets
+        d += .010 * rnd * gauss((ax - ex) / .10, (z - ez + .135) / .030)  # the soft pad under the eye
         d += .016 * p["brow"] * gauss((ax - ex * .95) / .13, (z - ez - .145) / .045)
         d += .012 * gauss(x / .2, (z - .78) / .16)
         w, nl = .040 * p["nose_width"], p["nose"]
-        d += .082 * nl * gauss(x / w) * np.where(z > NOSE_Z, gauss((z - NOSE_Z) / .052), gauss((z - NOSE_Z) / .030))
-        d += .030 * nl * gauss(x / (w * .85)) * smooth(ez + .07, ez - .06, z) * smooth(NOSE_Z - .03, NOSE_Z, z)
+        d += .062 * nl * gauss(x / (w * 1.08)) * np.where(z > NOSE_Z, gauss((z - NOSE_Z) / .052), gauss((z - NOSE_Z) / .030))
+        d += .026 * nl * gauss(x / (w * 1.25), (z - NOSE_Z - .004) / .034)  # round tip
+        d -= .016 * nl * gauss((ax - w * .62) / .012, (z - NOSE_Z + .030) / .010)  # nostrils
+        d += .020 * nl * gauss(x / (w * 1.0)) * smooth(ez + .07, ez - .06, z) * smooth(NOSE_Z - .03, NOSE_Z, z)
         d += .026 * nl * gauss((ax - w * 1.05) / .020, (z - NOSE_Z + .010) / .022)
         d += .022 * gauss(x / .15, (z - MOUTH_Z) / .10)  # muzzle
-        d += .034 * p["chin"] * gauss(x / .085, (z - .065) / .055)
+        d -= .007 * gauss(x / .012, (z - (NOSE_Z + MOUTH_Z) / 2 - .012) / .030)  # philtrum
+        d += .034 * p["chin"] * gauss(x / .085, (z - .075) / .050)
+        d -= .008 * rnd * gauss((ax - .150) / .035, (z - .215) / .055)  # where the cheek folds beside the mouth
         mw, lz = p["mouth_width"], z - self.mouth_line(x)
         along = np.sqrt(np.clip(1 - (x / (mw * 1.06)) ** 2, 0, 1))
         cupid = 1 - .25 * gauss(x / .016) + .12 * gauss((ax - .026) / .02)
-        d += .017 * p["lips"] * along * cupid * gauss((lz - .017) / .0145)
-        d += .022 * p["lips"] * along * gauss((lz + .020) / .017)
+        full = along ** (1 + 1.4 * rnd)  # young lips are fullest in the middle
+        d += .017 * p["lips"] * full * cupid * gauss((lz - .017) / .0145)
+        d += .022 * p["lips"] * full * gauss((lz + .020) / .017)
         d -= .010 * along * gauss((lz + .050) / .018)
         d -= .010 * gauss((ax - mw * 1.08) / .018, lz / .022)  # corners tuck in
         if p["wrinkles"]:
@@ -159,7 +176,8 @@ class Head:
         out = unit(v - (0, 0, .5))
         r = v.copy()
         r[..., 1] -= d * front
-        r += out * (.030 * p["cheeks"] * gauss((ax - .235) / .10, (z - .285) / .085) * front)[..., None]
+        fat = .030 * gauss((ax - .235) / .10, (z - .285) / .085) + .026 * rnd * gauss((ax - .25) / .11, (z - .215) / .085)
+        r += out * (p["cheeks"] * fat * front)[..., None]
         return r
 
     def mouth_line(self, x):
@@ -170,8 +188,7 @@ class Head:
         """Front surface point at a given x, z (arrays allowed)."""
         x, z = np.asarray(x, float), np.asarray(z, float)
         el = np.arcsin(np.clip((z - .5) / .5, -1, 1))
-        t = np.clip((.5 - z) / .5, 0, 1)
-        k = self.p["width"] * (1 - self.p["jaw"] * t ** 1.5) * (1 + .10 * gauss((z - .30) / .16)) * np.cos(el)
+        k = self.half(z, np.cos(el))
         return self.surface(np.arcsin(np.clip(x / k, -1, 1)), el)
 
     # expression offsets for points on or near the face; side: +1 above the lip line, -1 below
@@ -269,10 +286,10 @@ class Head:
             return np.interp(np.linspace(cw[0], cw[-1], n), cw, t)
 
         em = math.asin((MOUTH_Z - .5) / .5)
-        el = warp(-math.pi / 2 + .04, math.pi / 2 - .04, 118, [(3.2, em, .10), (1.2, math.asin((NOSE_Z - .5) / .5), .12)])
+        el = warp(-math.pi / 2 + .04, math.pi / 2 - .04, 150, [(3.2, em, .10), (1.2, math.asin((NOSE_Z - .5) / .5), .12)])
         im = int(np.argmin(abs(el - em)))
         el[im] = em
-        half = warp(0, math.pi, 73, [(2.4, 0, .34)])
+        half = warp(0, math.pi, 97, [(2.4, 0, .34)])
         az = np.concatenate([-half[::-1][:-1], half])[:-1]  # -pi..pi, front in the middle
         nr, nc = len(el), len(az)
         A, E = np.meshgrid(az, el)
@@ -351,11 +368,16 @@ class Head:
         blush = .85 * gauss((abs(x) - .235) / .075, (z - .295) / .060) + .55 * gauss(x / .05, (z - NOSE_Z) / .035)
         lips = np.zeros(len(v))
         al = np.sqrt(np.clip(1 - (x[:nskin] / (p["mouth_width"] * 1.03)) ** 2, 0, 1))
+        al = al ** (1 + .9 * p["round"])
         top = .036 * al * (1 - .25 * gauss(x[:nskin] / .014))
         lips[:nskin] = np.where(lz >= 0, smooth(top + .004, top - .006, lz), smooth(-.041 * al - .004, -.041 * al + .006, lz))
         lips[:nskin] *= smooth(0, .25, al)
         lips[nskin:nskin + n] = 1
-        tint = np.stack([blush * front, lips * front, np.zeros(len(v)), np.ones(len(v))], -1)
+        w = .040 * p["nose_width"]
+        dark = .75 * gauss((abs(x) - w * .62) / .011, (z - NOSE_Z + .030) / .008) + .16 * gauss((abs(x) - p["eye_spacing"]) / .13, (z - p["eye_height"]) / .09)
+        dark += .18 * gauss(x / .07, (z - MOUTH_Z + .062) / .012)
+        dark[nskin:] = 0
+        tint = np.stack([blush * front, lips * front, dark * front, np.ones(len(v))], -1)
         return Part(v, f, mats, uv, tint, keys)
 
     def eye_center(self, s: int):
@@ -379,12 +401,16 @@ class Head:
         up_open = math.radians(1) + cant + math.radians(33 * p["eye_open"]) * arc
         lo_open = math.radians(-3) + cant - math.radians(36 * p["eye_open"]) * arc
 
+        def dome(e):  # the lid bulges over the cornea, wherever it looks
+            return .055 * np.exp(-(az / .62) ** 2 - (e / .62) ** 2)
+
         def shell(edge, far, rr, thick):
+            rest = up_open if far > 0 else lo_open  # the lid sinks into the face only behind where it rests open; in front of the eye it must stay outside
             rows = []
             for k in range(m):
                 t = k / (m - 1)
                 e = edge + (far - edge) * t
-                rad = rr * (1 + thick * math.exp(-((t - .06) / .13) ** 2))
+                rad = (rr * (1 + dome(e) + thick * math.exp(-((t - .06) / .13) ** 2)) * (1 - .24 * smooth(.10, .55, (e - rest) / (far - rest))))[:, None]
                 if k == 0:
                     rad = r * .985
                 rows.append(c + rad * np.stack([np.sin(az) * np.cos(e), -np.cos(az) * np.cos(e), np.sin(e)], -1))
@@ -393,7 +419,7 @@ class Head:
         out = []
         top, bot = math.radians(100), math.radians(-100)
         R = r * 1.035
-        for edge, shut, far, name in ((up_open, meet, top, "up"), (lo_open, meet, bot, "lo")):
+        for edge, shut, far, name in ((up_open, meet - math.radians(3), top, "up"), (lo_open, meet + math.radians(6), bot, "lo")):
             b = shell(edge, far, R, .045)
             part = grid(b)
             sq = edge + (shut - edge) * (.30 if name == "up" else .55)
@@ -411,9 +437,9 @@ class Head:
 
             def line(e, rr=R * 1.012, lift=name == "up", k0=arc):
                 d = np.stack([np.sin(az) * np.cos(e), -np.cos(az) * np.cos(e), np.sin(e)], -1)
-                w = (.009 if lift else .0035) * (.35 + .65 * k0) * (r / .112)
+                w = (.0058 if lift else .0030) * (.35 + .65 * k0) * (r / .112)
                 flick = np.clip(u * s - .55, 0, 1)[:, None] * np.array([s * .030, 0, .026]) if lift else 0
-                return tube(c + d * rr + flick, w, n=6, caps=False, mat=3)
+                return tube(c + d * (rr * (1 + dome(e)))[:, None] + flick, w, n=6, caps=False, mat=3)
 
             if name == "up" or p.get("lower_lash"):
                 lash = line(edge)
@@ -421,24 +447,50 @@ class Head:
                              f"squint.{'L' if s > 0 else 'R'}": line(sq).v - lash.v, "eyes_wide": line(wide).v - lash.v,
                              f"_arc.{'L' if s > 0 else 'R'}": line((edge + shut) / 2).v - (lash.v + line(shut).v) / 2}
                 out.append(lash)
+            if name == "up":  # single lashes, curling up and out
+                pick, lr = np.linspace(4, n - 2, 17).astype(int), np.random.default_rng(3)
+                jit = lr.uniform(-.12, .12, len(pick))
+
+                def hairs(e, droop=0.0, pick=pick, jit=jit):
+                    ps = []
+                    for i, jx in zip(pick, jit):
+                        d = np.array([math.sin(az[i]) * math.cos(e[i]), -math.cos(az[i]) * math.cos(e[i]), math.sin(e[i])])
+                        o = u[i] * s
+                        ln = r * (.16 + .16 * np.clip(o + .3, 0, 1)) * (1 + jx)
+                        side = np.array([(u[i] * .75 + jx * .5), 0, 0])
+                        q = np.linspace(0, 1, 5)[:, None]
+                        out_ = unit(d * (1, 1, .3) + side)
+                        ps.append(tube(c + d * R * (1.010 + dome(e)[i]) + out_ * ln * q + np.array([0, 0, 1]) * ln * (.75 * q ** 2 - droop * q), np.array([.0026, .0024, .0018, .0011, .0004]) * r / .112, n=4, caps=False, mat=3))
+                    return Part.join(ps)
+                h_ = hairs(edge)
+                sd_ = "L" if s > 0 else "R"
+                h_.keys = {f"blink.{sd_}": hairs(shut, .9).v - h_.v, f"squint.{sd_}": hairs(sq, .3).v - h_.v, "eyes_wide": hairs(wide, -.1).v - h_.v,
+                           f"_arc.{sd_}": hairs((edge + shut) / 2, .45).v - (h_.v + hairs(shut, .9).v) / 2}
+                out.append(h_)
+        for part in out:  # a closing lid lets go of squint and wide eyes; added together they would overshoot into the eyeball
+            side = "L" if s > 0 else "R"
+            part.keys |= {f"_unsquint.{side}": -part.keys[f"squint.{side}"], f"_unwide.{side}": -part.keys["eyes_wide"]}
         return out
 
     def brow(self, s: int, thick=1.0) -> Part:
-        p = self.p
-        u = np.linspace(0, 1, 16)
-        x = p["eye_spacing"] - .095 + .20 * u
-        z = p["eye_height"] + .150 + .030 * np.sin(u * 2.3) - .020 * u ** 2
-        pts = self.at(s * x, z) + (0, -.006, 0)
-        w = .017 * thick * np.sin(np.clip(.22 + u * .80, 0, 1) * math.pi) ** .7
-        part = tube(pts, np.maximum(w, .002), flat=.55, n=8, up=(0, -1, 0), mat=2)
-        k = self.keys(np.repeat(pts, 1, 0), np.ones(len(pts)))
-        kk = {}
-        cap = 4
-        idx = np.clip(np.arange(len(part.v)) // 8 - cap, 0, len(pts) - 1)
-        for name in (f"brow_up.{'L' if s > 0 else 'R'}", "brow_angry", "brow_sad"):
-            kk[name] = k[name][idx] * 1.25
-        part.keys = kk
-        return part
+        """Eyebrow of single hairs that fan upwards near the nose and lie flat towards the temple."""
+        p, rng = self.p, np.random.default_rng(5)
+        parts = []
+        side = "L" if s > 0 else "R"
+        for i in range(210):
+            u = (i + rng.uniform(-.5, .5)) / 210
+            w = .019 * thick * math.sin(min(1, max(0, .20 + u * .80)) * math.pi) ** .7
+            x = p["eye_spacing"] - .095 + .20 * u
+            z = p["eye_height"] + .148 + .032 * math.sin(u * 2.3) - .022 * u ** 2 + rng.uniform(-.9, .6) * w
+            a = math.radians(np.interp(u, [0, .25, 1], [74, 34, -14]) + rng.normal(0, 9))
+            ln = np.interp(u, [0, .5, 1], [.030, .036, .024]) * rng.uniform(.8, 1.15) * (.6 + .4 * thick)
+            q = np.linspace(0, 1, 4)
+            pts = self.at(s * (x + math.cos(a) * ln * q), z + math.sin(a) * ln * q - .004 * q ** 2) + np.stack([0 * q, -.002 - .006 * np.sin(q * 2.2), 0 * q], -1)
+            t = tube(pts, np.array([.0021, .0021, .0015, .0004]) * (.7 + .3 * thick), n=4, caps=False, mat=3)
+            k = self.keys(pts[:1], np.ones(1))
+            t.keys = {n: np.repeat(k[n] * 1.25, len(t.v), 0) for n in (f"brow_up.{side}", "brow_angry", "brow_sad")}
+            parts.append(t)
+        return Part.join(parts)
 
     def teeth(self) -> list[Part]:
         """Upper and lower rows and a tongue. Materials: 4 teeth, 5 tongue."""
@@ -512,9 +564,62 @@ def on_scalp(head: Head, d, off):
     return b + unit(b - (0, 0, .5)) * np.asarray(off)[..., None]
 
 
-def hair(head: Head, style: str, rng, length=1.0, volume=1.0, mat=2) -> list[Part]:
+def resample(p, n):
+    """Even points along many polylines at once: (count, any, 3) -> (count, n, 3)."""
+    d = np.concatenate([np.zeros((len(p), 1)), np.cumsum(np.linalg.norm(np.diff(p, axis=1), axis=2), 1)], 1)
+    d /= np.maximum(d[:, -1:], 1e-9)
+    q = np.linspace(0, 1, n)
+    return np.stack([np.stack([np.interp(q, d[i], p[i, :, k]) for k in range(3)], -1) for i in range(len(p))])
+
+
+STRAND = 12
+
+
+def fuzz(pts, radii, rng, n, up=(0, 0, 1), flat=.6, frizz=.10):
+    """Single hairs that follow one lock: they fill it, meet towards the tip and never lie quite parallel."""
+    pts = resample(np.asarray(pts, float)[None], STRAND)[0]
+    rad = np.interp(np.linspace(0, 1, STRAND), np.linspace(0, 1, len(radii)), radii)
+    _, s, u = frames(pts, up)
+    a, r = rng.uniform(0, math.tau, n), np.sqrt(rng.uniform(.25, 1.25, n))
+    q = np.linspace(0, 1, STRAND)
+    twist = a[:, None] + rng.normal(0, .5, n)[:, None] * q
+    wob = 1 + frizz * np.sin(q * rng.uniform(3, 9, n)[:, None] + a[:, None]) * q
+    k = r[:, None] * rad * wob
+    out = pts + (np.cos(twist) * k)[..., None] * s + (np.sin(twist) * k * flat)[..., None] * u
+    cut = rng.uniform(.80, 1.0, n)
+    return resample_to(out, cut)
+
+
+def resample_to(p, end):
+    """Shorten each strand to a share of its length."""
+    q = np.linspace(0, 1, p.shape[1])
+    return np.stack([np.stack([np.interp(q * e, q, x[:, k]) for k in range(3)], -1) for x, e in zip(p, end)])
+
+
+def combed(head: Head, tie, sg, rng, vol, n):
+    """Hairs brushed from a centre parting and the hairline to where they are tied."""
+    az = sg * rng.uniform(.0, math.pi, n * 2)
+    el = np.arcsin(rng.uniform(-.55, 1, n * 2))
+    ok = el > hairline(az) - rng.exponential(.012, n * 2)
+    az, el = az[ok][:n], el[ok][:n]
+    a = np.stack([np.sin(az) * np.cos(el), -np.cos(az) * np.cos(el), np.sin(el)], -1)
+    edge = np.clip((el - hairline(az)) / .22, 0, 1)
+    b = np.asarray(tie, float)
+    w = np.arccos(np.clip(a @ b, -1, 1))[:, None]
+    q = np.linspace(0, 1, STRAND)[None]
+    d = (np.sin((1 - q) * w) / np.sin(w))[..., None] * a[:, None] + (np.sin(q * w) / np.sin(w))[..., None] * b
+    d = d + (.030 * np.sin(q * math.pi) * rng.normal(0, 1, len(a))[:, None])[..., None] * np.cross(a, b)[:, None]
+    part = np.clip(abs(a[:, 0]) / .07, .55, 1)
+    lay = rng.uniform(.80, 1.16, len(a))
+    off = vol * lay[:, None] * (np.minimum(edge, part)[:, None] * (1 - q) ** 3 + 1 - (1 - q) ** 3) * (1 - .25 * q) + .004
+    return on_scalp(head, d, off)
+
+
+def hair(head: Head, style: str, rng, length=1.0, volume=1.0, mat=2, strands: list | None = None) -> list[Part]:
+    """Hair as solid locks. Give a list as `strands` to also get single hairs over them: [(points, group)], group "" or L / R for a tied tail."""
     if style == "bald":
         return []
+    fine = np.random.default_rng(77)
     vol = {"short": .052, "bob": .062, "long": .055, "bun": .038, "pigtails": .045, "curly": .05}[style] * volume
     # cap
     n, m = 140, 44
@@ -528,7 +633,9 @@ def hair(head: Head, style: str, rng, length=1.0, volume=1.0, mat=2) -> list[Par
     d = np.stack([np.sin(A) * np.cos(el), -np.cos(A) * np.cos(el), np.sin(el)], -1)
     ripple = .006 * np.sin(A * 38 + 3 * np.sin(A * 5) + el * 2) * np.cos(el)
     off = vol * smooth(-.02, .22, t) + ripple - .006 * (t < .01)
-    parts = [grid(on_scalp(head, d, off), closed=True, caps=True, mat=mat)]
+    if strands is not None:
+        off = off * .74
+    parts = [grid(on_scalp(head, d, off), closed=True, caps=True, mat=mat if strands is None else 3)]
     if style == "curly":
         for _ in range(int(1000 * length)):
             a, e = rng.uniform(-math.pi, math.pi), math.asin(rng.uniform(-.35, 1))
@@ -540,6 +647,8 @@ def hair(head: Head, style: str, rng, length=1.0, volume=1.0, mat=2) -> list[Par
             ax1, ax2 = unit(rng.normal(size=3)), unit(rng.normal(size=3))
             r = .034 * rng.uniform(.7, 1.25)
             pts = q + r * (np.cos(k)[:, None] * ax1 + np.sin(k)[:, None] * ax2) + np.cross(ax1, ax2) * (k[:, None] * .006)
+            if strands is not None:
+                strands.append((fuzz(pts, np.full(13, .023), fine, 14, frizz=.3), ""))
             parts.append(tube(pts, .021 * np.sin(np.linspace(.35, 2.8, 13)), n=6, mat=mat))
         return parts
 
@@ -566,7 +675,12 @@ def hair(head: Head, style: str, rng, length=1.0, volume=1.0, mat=2) -> list[Par
         if curl:
             pts = pts + (s[:, None] ** 3) * unit(pts[-1] - (0, 0, .4)) * curl
         prof = np.interp(s, [0, .18, .6, 1], [.45, 1, .9, tip])
-        parts.append(tube(pts, w * prof, flat=.42, n=8, up=unit(pts[len(pts) // 2] - (0, 0, .5)), mat=mat))
+        up = unit(pts[len(pts) // 2] - (0, 0, .5))
+        if strands is None:
+            parts.append(tube(pts, w * prof, flat=.42, n=8, up=up, mat=mat))
+        else:
+            parts.append(tube(pts, w * prof * .72, flat=.36, n=6, up=up, mat=mat))
+            strands.append((fuzz(pts, w * prof * 1.12, fine, max(8, int(900 * w)), up, .5), ""))
 
     j = rng.uniform
     if style == "short":
@@ -586,7 +700,13 @@ def hair(head: Head, style: str, rng, length=1.0, volume=1.0, mat=2) -> list[Par
         del ca, ce
         return parts
     fringe_n = 13
-    if style in ("bob", "long", "pigtails"):
+    tied = style == "pigtails" and strands is not None
+    if tied:  # a soft side-swept fringe, thin enough to see the forehead through
+        for i in range(17):
+            f = i / 16
+            a = -.80 + 1.60 * f
+            lock(part_x * .3 + a * .30, 1.22, a + .10 * np.sign(a) + j(-.04, .04), .60 - .16 * a * a - .05 * math.sin(f * 9) + j(-.03, .03), 0, .040 * j(.7, 1.2), lift=1.05 + j(0, .2), curl=.016 * j(.5, 1.5), tip=.10)
+    elif style in ("bob", "long", "pigtails"):
         for ring in range(3):
             for i in range(fringe_n):
                 f = (i + .5 * (ring % 2)) / (fringe_n - 1)
@@ -612,7 +732,8 @@ def hair(head: Head, style: str, rng, length=1.0, volume=1.0, mat=2) -> list[Par
             e0 = hairline(np.array(a)) + .03
             ea, ee = min(ends, key=lambda q: abs((a - q[0] + math.pi) % math.tau - math.pi))
             da = (ea - a + math.pi) % math.tau - math.pi
-            lock(a, max(e0, -.45), a + da * .97, ee + j(-.05, .05), 0, .040, lift=.85, tip=.5)
+            if not tied:
+                lock(a, max(e0, -.45), a + da * .97, ee + j(-.05, .05), 0, .040, lift=.85, tip=.5)
         for ea, ee in ends:
             d = np.array([math.sin(ea) * math.cos(ee), -math.cos(ea) * math.cos(ee), math.sin(ee)])
             q = on_scalp(head, d, np.array(vol * .8))
@@ -631,7 +752,14 @@ def hair(head: Head, style: str, rng, length=1.0, volume=1.0, mat=2) -> list[Par
                 parts.append(ball(c, (.105,) * 3, mat=mat))
             else:
                 sgn = 1 if ea > 0 else -1
-                parts.append(tube(np.stack([q + o * .01, q + o * .045]), .045, n=14, mat=6))
+                if tied:
+                    strands.append((combed(head, d, sgn, fine, vol, 8500), ""))
+                    for k in (.012, .028, .043):  # a wound band
+                        c = math.tau * np.linspace(0, 1, 25)
+                        s1 = unit(np.cross(o, (0, 0, 1)))
+                        parts.append(tube(q + o * k + .040 * (np.cos(c)[:, None] * s1 + np.sin(c)[:, None] * np.cross(o, s1)), .011, n=8, caps=False, mat=6))
+                else:
+                    parts.append(tube(np.stack([q + o * .01, q + o * .045]), .045, n=14, mat=6))
                 for i in range(15):
                     a = i / 15 * math.tau
                     s = np.linspace(0, 1, 18)[:, None]
@@ -639,9 +767,15 @@ def hair(head: Head, style: str, rng, length=1.0, volume=1.0, mat=2) -> list[Par
                     belly = np.sin(np.clip(s * 1.05, 0, 1) * math.pi) ** .8
                     pts = q + o * (.03 + .10 * np.sin(s * 1.9)) + side * belly + np.array([sgn * .03, 0, -.52 * length]) * s ** 1.25
                     pts = pts + np.sin(s * 6 + a) * .012
-                    parts.append(tube(pts, .036 * np.interp(s[:, 0], [0, .2, .7, 1], [.7, 1, .9, .15]), flat=.7, n=7, mat=mat))
+                    rr = .036 * np.interp(s[:, 0], [0, .2, .7, 1], [.7, 1, .9, .15])
+                    t = tube(pts, rr * (.8 if tied else 1), flat=.7, n=7, mat=mat)
+                    t.group = f"hair.{'L' if sgn > 0 else 'R'}"
+                    parts.append(t)
+                    if tied:
+                        strands.append((fuzz(pts + side * s * .25, rr * 1.7, fine, 230, frizz=.35), t.group))
         for sg in (-1, 1):  # loose strands frame the face
-            lock(sg * .5, 1.0, sg * 1.02, .28, .20, .020, lift=1.2, wave=.012, tip=.12, seg=18)
+            for k in range(3 if tied else 1):
+                lock(sg * (.55 + .12 * k), 1.0, sg * (1.02 + .07 * k), .28, .20 - .04 * k, .020 - .004 * k, lift=1.2, wave=.012 + .006 * k, tip=.12, seg=18)
     return parts
 
 

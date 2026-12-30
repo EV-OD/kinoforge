@@ -12,7 +12,9 @@ import numpy as np
 from kinoforge.core.figure import Part, ball, gauss, grid, smooth, tube, unit
 from kinoforge.core.motion import write_curves
 from kinoforge.core.util import color as rgba
+from kinoforge.tools import nature as N
 from kinoforge.tools.character import build_mesh
+from kinoforge.tools.nature import boulder, card, plant_material, trunk, vine  # noqa: F401  (the film uses some of these through this file)
 
 APART = 80
 S = bpy.context.scene
@@ -30,6 +32,7 @@ class Fog:
     def __init__(self):
         g = self.g = bpy.data.node_groups.new("Jungle mist", "ShaderNodeTree")
         g.interface.new_socket("Shader", in_out="INPUT", socket_type="NodeSocketShader")
+        g.interface.new_socket("Alpha", in_out="INPUT", socket_type="NodeSocketFloat").default_value = 1  # no mist in the holes of a leaf picture
         g.interface.new_socket("Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
         N = lambda t, n=None: self._n(t, n)  # noqa: E731
         i, o, cam, geo, sep = N("NodeGroupInput"), N("NodeGroupOutput"), N("ShaderNodeCameraData"), N("ShaderNodeNewGeometry"), N("ShaderNodeSeparateXYZ")
@@ -37,8 +40,21 @@ class Fog:
         L = g.links.new
         far = self._m("SUBTRACT", cam.outputs["View Distance"], 3.0)
         far = self._m("MAXIMUM", far, 0.0)
-        ex = self._m("EXPONENT", self._m("MULTIPLY", self._m("MULTIPLY", far, self.dens.outputs[0]), -1.0), 0)
-        a = self._m("SUBTRACT", 1.0, ex)
+        # thicker near the ground, in slow drifting banks
+        bank = N("ShaderNodeTexNoise", "banks")
+        bank.noise_dimensions = "4D"
+        bank.inputs["Scale"].default_value, bank.inputs["Detail"].default_value = .32, 2
+        L(geo.outputs["Position"], bank.inputs["Vector"])
+        d = bank.inputs["W"].driver_add("default_value").driver
+        d.expression = "frame / 190"
+        low = self._m("EXPONENT", self._m("MULTIPLY", self._m("MAXIMUM", sep.outputs[2], 0.0), -1.5), 0)
+        pit = N("ShaderNodeMapRange")  # but clear down in a chasm, so its depth shows
+        L(sep.outputs[2], pit.inputs[0])
+        pit.inputs[1].default_value, pit.inputs[2].default_value = -1.0, -.1
+        low = self._m("MULTIPLY", low, pit.outputs[0])
+        thick = self._m("ADD", self._m("MULTIPLY", self._m("MULTIPLY", low, bank.outputs[0]), 3.2), 1.0)
+        ex = self._m("EXPONENT", self._m("MULTIPLY", self._m("MULTIPLY", self._m("MULTIPLY", far, self.dens.outputs[0]), thick), -1.0), 0)
+        a = self._m("MULTIPLY", self._m("SUBTRACT", 1.0, ex), i.outputs[1])
         L(geo.outputs["Position"], sep.inputs[0])
         up = N("ShaderNodeMapRange")
         L(sep.outputs[2], up.inputs[0])
@@ -81,6 +97,8 @@ class Fog:
             x = nt.nodes.new("ShaderNodeGroup")
             x.node_tree = self.g
             nt.links.new(src, x.inputs[0])
+            if "map cut" in nt.nodes:
+                nt.links.new(nt.nodes["map cut"].outputs[0], x.inputs[1])
             nt.links.new(x.outputs[0], out.inputs[0])
 
     def keys(self, rows, bg):
@@ -109,18 +127,14 @@ class Kit:
         self.K = K
         self.fog = Fog()
         self.rng = np.random.default_rng(11)
-        P = self.pbr
-        self.bark = P("Jungle bark", "bark", 1.6, ["#241a14", "#6d5a44"], 1.6)
-        self.rock = P("Old stone", "stone", 1.7, ["#3b423f", "#8f968a"], 1.4)
-        self.floor = P("Jungle floor", "clay", 1.8, ["#2a2116", "#6b5637"], 1.5)
-        self.moss(self.floor, "#23401f", .0, tint=True)
-        self.moss(self.rock, "#3f6a2c", .55)
-        self.moss(self.bark, "#2f5a2c", .35)
-        self.leaf = [self.leafy(f"Leaf {i}", c, d) for i, (c, d) in enumerate((("#1d5a33", "#4f9a3f"), ("#17513f", "#3a8a6a"), ("#3f6a1f", "#8aa83a"), ("#12342a", "#1f5a43")))]
-        self.stem = self.mat("Stem", "#3e6b2f", .6)
-        self.dirt = self.mat("Root", "#4a3626", .85)
-        self.cap = self.glow("Mushroom glow", "#4fe0d0", 1.6)
-        self.pale = self.mat("Mushroom stem", "#cfe6d8", .6, subsurface=.3)
+        self.bark, self.rock = plant_material("Plant bark"), plant_material("Plant stone")
+        # the ground: fallen leaves, a trodden muddy path where the mesh is painted green, moss where it is painted blue
+        K.material_maps(material="Jungle floor", kind="forest_floor", tile=1.25, normal_strength=1.3, displacement=.03)
+        K.material_layer(material="Jungle floor", kind="moss", where="paint", channel=2, amount=.55, softness=.30, tile=.55)
+        K.material_layer(material="Jungle floor", kind="mud", where="paint", channel=1, amount=.52, softness=.22, tile=1.35, relief=1.4)
+        self.floor = bpy.data.materials["Jungle floor"]
+        self.stem = plant_material("Plant stem")
+        self.dirt = plant_material("Plant vine")
 
     def mat(self, name, color, rough=.8, **more):
         self.K.material_set(name=name, color=color, roughness=rough, more=more or None)
@@ -129,50 +143,6 @@ class Kit:
     def glow(self, name, color, strength):
         self.K.material_set(name=name, color="#000000", emission=color, emission_strength=strength)
         return bpy.data.materials[name]
-
-    def pbr(self, name, kind, tile, colors, n=1.0):
-        self.K.material_maps(material=name, kind=kind, tile=tile, colors=colors, normal_strength=n)
-        return bpy.data.materials[name]
-
-    def moss(self, m, color, at, tint=False):
-        """Green where the surface faces up, or where the mesh is painted."""
-        nt = m.node_tree
-        b = next(x for x in nt.nodes if x.type == "BSDF_PRINCIPLED")
-        old = b.inputs["Base Color"].links[0].from_socket
-        mix = nt.nodes.new("ShaderNodeMix")
-        mix.data_type = "RGBA"
-        mix.inputs[7].default_value = rgba(color)
-        nt.links.new(old, mix.inputs[6])
-        if tint:
-            v, s = nt.nodes.new("ShaderNodeVertexColor"), nt.nodes.new("ShaderNodeSeparateColor")
-            v.layer_name = "tint"
-            nt.links.new(v.outputs[0], s.inputs[0])
-            nt.links.new(s.outputs[0], mix.inputs[0])
-        else:
-            g, s, r = (nt.nodes.new(k) for k in ("ShaderNodeNewGeometry", "ShaderNodeSeparateXYZ", "ShaderNodeMapRange"))
-            nt.links.new(g.outputs["Normal"], s.inputs[0])
-            nt.links.new(s.outputs[2], r.inputs[0])
-            r.inputs[1].default_value, r.inputs[2].default_value = at - .25, at + .25
-            nt.links.new(r.outputs[0], mix.inputs[0])
-        nt.links.new(mix.outputs[2], b.inputs["Base Color"])
-
-    def leafy(self, name, dark, light):
-        """Leaves let light through and differ a little from plant to plant."""
-        m = self.mat(name, dark, .45)
-        nt = m.node_tree
-        b = next(x for x in nt.nodes if x.type == "BSDF_PRINCIPLED")
-        out = next(x for x in nt.nodes if x.type == "OUTPUT_MATERIAL")
-        info, mix, tr, ms = (nt.nodes.new(k) for k in ("ShaderNodeObjectInfo", "ShaderNodeMix", "ShaderNodeBsdfTranslucent", "ShaderNodeMixShader"))
-        mix.data_type = "RGBA"
-        mix.inputs[6].default_value, mix.inputs[7].default_value = rgba(dark), rgba(light)
-        nt.links.new(info.outputs["Random"], mix.inputs[0])
-        nt.links.new(mix.outputs[2], b.inputs["Base Color"])
-        nt.links.new(mix.outputs[2], tr.inputs[0])
-        ms.inputs[0].default_value = .35
-        nt.links.new(b.outputs[0], ms.inputs[1])
-        nt.links.new(tr.outputs[0], ms.inputs[2])
-        nt.links.new(ms.outputs[0], out.inputs[0])
-        return m
 
     def proto(self, name, part, mats, flat=False):
         o = build_mesh(name, part, mats)
@@ -201,92 +171,6 @@ def blade(base, d, ln, w, droop=.5, fold=.25, heart=False, n=9, mat=0, up=(0, 0,
     return grid(v, mat=mat)
 
 
-def fern(r, n=11, ln=.9):
-    ps = []
-    for i in range(n):
-        a = i / n * math.tau + r.uniform(-.2, .2)
-        d, L = np.array([math.cos(a), math.sin(a), 0]), ln * r.uniform(.7, 1.1)
-        q = np.linspace(0, 1, 16)[:, None]
-        c = d * L * q * .95 + np.array([0, 0, 1]) * L * (.95 * q - .85 * q ** 2.2)
-        ps.append(tube(c, np.linspace(.008, .002, 16) * ln, n=4, caps=False, mat=1))
-        t = unit(np.gradient(c, axis=0))
-        for j in range(2, 15):
-            for sg in (-1, 1):
-                s = np.cross(t[j], (0, 0, 1)) * sg
-                w = .26 * L * math.sin(math.pi * (j / 16) ** .75)
-                ps.append(blade(c[j], s + t[j] * .55, w, w * .17, .25, .15, n=4))
-    return Part.join(ps)
-
-
-def broadleaf(r, n=8, ln=.62):
-    ps = []
-    for i in range(n):
-        a = i / n * math.tau + r.uniform(-.3, .3)
-        e = r.uniform(.45, 1.15)
-        d = np.array([math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e)])
-        h = ln * r.uniform(.8, 1.7)
-        q = np.linspace(0, 1, 8)[:, None]
-        c = d * h * q + np.array([0, 0, .15]) * h * q * (1 - q)
-        ps.append(tube(c, np.linspace(.018, .009, 8) * ln / .6, n=6, caps=False, mat=1))
-        o = unit(np.array([d[0], d[1], .12]))
-        ps.append(blade(c[-1], o, ln * r.uniform(.8, 1.15), ln * .36, .55, .22, heart=True, n=12))
-    return Part.join(ps)
-
-
-def grass(r, n=16, ln=.26):
-    ps = []
-    for _ in range(n):
-        a = r.uniform(0, math.tau)
-        d = np.array([math.cos(a) * .5, math.sin(a) * .5, 1])
-        ps.append(blade((math.cos(a) * r.uniform(0, .10), math.sin(a) * r.uniform(0, .10), -.02), d, ln * r.uniform(.5, 1.3), ln * .05, .35, .1, n=5))
-    return Part.join(ps)
-
-
-def trunk(r, R=1.0, h=17, arms=5):
-    th = np.linspace(0, math.tau, 72, endpoint=False)[None]
-    z = (np.linspace(0, 1, 46) ** 1.7 * h)[:, None]
-    ph = r.uniform(0, 6)
-    fl = np.exp(-z / 1.35)
-    root = np.clip(np.cos((th * arms + ph) + .35 * np.sin(th * 2)), 0, 1) ** 1.6
-    rad = R * (.62 + .30 * np.exp(-z / 5) + fl * (.28 + 1.55 * root) + .045 * np.sin(th * 11 + z * .7) + .03 * np.sin(th * 19 - z * 1.3) + .06 * np.sin(th * 3 + z * .5))
-    bend = np.sin(z * .22 + ph) * R * .35 * smooth(0, 6, z)
-    return grid(np.stack(np.broadcast_arrays(np.cos(th) * rad + bend, np.sin(th) * rad, z - .25), -1), closed=True)
-
-
-def canopy(r, n=330, size=(3.6, 3.6, 1.5)):
-    ps = []
-    for _ in range(n):
-        d = unit(r.normal(size=3))
-        d[2] = abs(d[2]) * .8 - .25
-        p = d * size * r.uniform(.6, 1.0)
-        ps.append(blade(p, unit(d + r.normal(size=3) * .5 - (0, 0, .4)), r.uniform(.45, .85), r.uniform(.13, .22), .5, .2, n=5))
-    return Part.join(ps)
-
-
-def liana(r, h=6.0):
-    q = np.linspace(0, 1, 22)
-    c = np.stack([.18 * np.sin(q * 5 + r.uniform(0, 6)), .15 * np.sin(q * 4 + r.uniform(0, 6)), -h * q], -1)
-    ps = [tube(c, .022, n=6, mat=1)]
-    for j in range(2, 22):
-        for _ in range(2):
-            a = r.uniform(0, math.tau)
-            ps.append(blade(c[j], (math.cos(a), math.sin(a), -.3), r.uniform(.12, .22), .05, .6, .2, n=5))
-    return Part.join(ps)
-
-
-def mushrooms(r):
-    ps = []
-    for i in range(6):
-        a, d, h = r.uniform(0, math.tau), .10 * i ** .6, r.uniform(.08, .24)
-        x, y = math.cos(a) * d * 1.6, math.sin(a) * d * 1.6
-        ps.append(tube([(x, y, -.03), (x * 1.1, y * 1.1, h * .6), (x * 1.15, y * 1.15, h)], [.018, .012, .010], n=8, mat=1))
-        q = h * .38
-        t = np.linspace(0, math.pi / 2, 7)[:, None]
-        th = np.linspace(0, math.tau, 18, endpoint=False)[None]
-        ps.append(grid(np.stack(np.broadcast_arrays(x * 1.15 + np.cos(t) * np.cos(th) * q, y * 1.15 + np.cos(t) * np.sin(th) * q, h - .012 + np.sin(t) * q * .75), -1), closed=True, caps=True))
-    return Part.join(ps)
-
-
 def flower(r, n=7):
     ps = []
     for ring, (e, ln) in enumerate(((.35, .13), (.85, .10))):
@@ -295,19 +179,6 @@ def flower(r, n=7):
             ps.append(blade((0, 0, 0), (math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e)), ln, .030, .30, .3, n=7))
     ps.append(ball((0, 0, .03), (.020, .020, .018), 10, 7, mat=1))
     return Part.join(ps)
-
-
-def boulder(r, size=1.0, n=48, m=32, flat=.8):
-    b = ball((0, 0, 0), (1, 1, 1), n, m)
-    d = unit(b.v)
-    f = np.ones(len(d))
-    for _ in range(16):  # chipped faces: cut by random planes
-        p, h = unit(r.normal(size=3)), r.uniform(.72, .95)
-        c = d @ p
-        f = np.minimum(f, np.where(c > .05, h / np.maximum(c, .05), 9))
-    f += .02 * np.sin(d @ np.array([19, 13, 17])) * np.sin(d @ np.array([11, 23, 7]))
-    b.v = d * f[:, None] * size * (1, 1, flat)
-    return b
 
 
 def noise2(x, y, s=0):
@@ -326,22 +197,24 @@ class Place:
         e = self.empty = bpy.data.objects.new(f"Set {k}", None)
         S.collection.objects.link(e)
         e.instance_type, e.instance_collection, e.location = "COLLECTION", c, O(k)
-        t = np.linspace(-1, 1, 260)
-        w = np.sign(t) * abs(t) ** 1.7 * 34
-        yy = w if not chasm else np.unique(np.concatenate([w, np.linspace(chasm[1] - 1.2, chasm[0] + 1.2, 90)]))
+        t = np.linspace(-1, 1, 380)
+        w = np.sign(t) * abs(t) ** 2.2 * 34
+        yy = w if not chasm else np.unique(np.concatenate([w, np.linspace(chasm[1] - 1.2, chasm[0] + 1.2, 110)]))
         X, Y = np.meshgrid(w, yy)
         g = grid(np.stack([X, Y, self.z(X, Y)], -1))
         on = smooth(path * .95, path * .55, abs(X) + .18 * np.sin(Y * 2.1) + .10 * np.sin(X * 6 + Y * 4))
         if chasm:
             on = np.maximum(on, smooth(-.15, -.8, self.z(X, Y)))
-        g.tint = np.stack([1 - on * .92, on, 0 * X, 1 + 0 * X], -1).reshape(-1, 4)
+        edge = np.exp(-((abs(X) - path * 1.15 + .2 * np.sin(Y * 1.7 + 1)) / .42) ** 2) * (.55 + .45 * np.sin(Y * 1.1 + X * 2)) + .35 * smooth(.2, .9, noise2(X * 1.4, Y * 1.4, seed + 3))
+        g.tint = np.stack([0 * X, np.clip(on, 0, 1), np.clip(edge, 0, 1) * (1 - on), 1 + 0 * X], -1).reshape(-1, 4)
         self.add(kit.proto(f"Ground {k}", g, [kit.floor]))
         self.fill(dense, walls)
 
     def z(self, x, y):
         x, y = np.asarray(x, float), np.asarray(y, float)
         off = smooth(self.path, self.path + 2.6, abs(x))
-        h = off * (.22 + .30 * noise2(x, y, self.seed)) + 1.7 * smooth(5, 16, abs(x))
+        rut = .035 * np.exp(-((abs(x) - self.path * .42) / .16) ** 2) + .012 * np.sin(x * 7 + y * 3) * np.sin(y * 5.3 - x * 2)
+        h = -rut * (1 - off) + off * (.22 + .30 * noise2(x, y, self.seed)) + 1.7 * smooth(5, 16, abs(x))
         if self.chasm:
             a, b = self.chasm
             wob = .16 * np.sin(x * 2.3) + .10 * np.sin(x * 5.1 + 1)
@@ -352,6 +225,8 @@ class Place:
     def add(self, me, loc=(0, 0, 0), rot=(0, 0, 0), scale=1.0):
         o = bpy.data.objects.new(f"{me.name} {self.k}", me)
         o.location, o.rotation_euler = loc, rot
+        if me.name.startswith(("Grass", "Litter", "Pebble")):
+            o.visible_shadow = False  # too small to miss, and thousands of them
         o.scale = (scale,) * 3 if np.isscalar(scale) else scale
         self.col.objects.link(o)
         return o
@@ -381,7 +256,9 @@ class Place:
     def fill(self, q, walls):
         m, r = shapes(self.kit), self.r
         A = (13, -17, 13)
-        self.scatter(m["grass"], int(520 * q), self.path * .93, (8, *A[1:]), (.7, 1.5))
+        self.scatter(m["grass"], int(760 * q), self.path * .90, (6, *A[1:]), (.6, 1.6))
+        self.scatter(m["litter"], int(210 * q), self.path * .05, (3.2, *A[1:]), (.6, 1.5), tilt=.05)
+        self.scatter(m["bush"], int(70 * q), self.path + .75, (10, *A[1:]), (.6, 1.6), .05)
         if self.meadow is not None:
             for _ in range(900):
                 x, y = r.uniform(-9, 9), r.uniform(self.meadow, 12)
@@ -390,7 +267,8 @@ class Place:
         self.scatter(m["fern"], int(120 * q), self.path + .45, (11, *A[1:]), (.6, 1.35))
         self.scatter(m["broad"], int(95 * q), self.path + .65, (12, *A[1:]), (.7, 1.7))
         self.scatter(m["shroom"], int(26 * q), self.path + .10, (5, *A[1:]), (.7, 1.5))
-        self.scatter(m["rock"], int(26 * q), self.path + .5, A, (.2, .7), .2, .4)
+        self.scatter(m["rock"], int(30 * q), self.path + .45, A, (.2, .7), .2, .4)
+        self.scatter(m["pebble"], int(70 * q), self.path * .55, (2.2, *A[1:]), (.02, .075), .1, .5)
         if walls:
             made = []
             for _ in range(600):
@@ -401,14 +279,24 @@ class Place:
                     continue
                 made.append((x, y))
                 s = r.uniform(.55, 1.15)
-                self.add(m["trunk"][r.integers(3)], (x, y, float(self.z(x, y)) - .1), (r.normal(0, .04), r.normal(0, .04), r.uniform(0, 6)), (s, s, r.uniform(.9, 1.2)))
+                self.add(m["trunk"][r.integers(len(m["trunk"]))], (x, y, float(self.z(x, y)) - .1), (r.normal(0, .04), r.normal(0, .04), r.uniform(0, 6)), (s, s, r.uniform(.9, 1.2)))
                 for _ in range(2):
-                    self.add(m["liana"][r.integers(2)], (x + r.uniform(-2.4, 2.4), y + r.uniform(-2, 2), r.uniform(5.5, 9)), (0, 0, r.uniform(0, 6)), r.uniform(.6, 1.3))
+                    self.add(m["liana"][r.integers(len(m["liana"]))], (x + r.uniform(-2.4, 2.4), y + r.uniform(-2, 2), r.uniform(5.5, 9)), (0, 0, r.uniform(0, 6)), r.uniform(.6, 1.3))
+            if self.meadow is not None:  # a far line of trees beyond the meadow
+                for i in range(22):
+                    self.add(m["canopy"][i % len(m["canopy"])], ((i - 10.5) * 1.9 + r.uniform(-.6, .6), 25 + r.uniform(0, 5), r.uniform(1.2, 3.0)), (0, 0, r.uniform(0, 6)), r.uniform(1.0, 1.5))
+            for y0 in (-22, 21):  # the path never ends in empty air
+                if self.meadow is None or y0 < 0:
+                    for i in range(9):  # undergrowth and low branches close the gaps between the trunks
+                        self.add(m["canopy"][i % len(m["canopy"])], ((i - 4) * 1.7 + r.uniform(-.7, .7), y0 - math.copysign(r.uniform(0, 1.5), y0), r.uniform(1.0, 5.5)), (r.normal(0, .3), r.normal(0, .3), r.uniform(0, 6)), r.uniform(.8, 1.3))
+                    for i in range(6):
+                        x, y, s = (i - 2.5) * 2.2 + r.uniform(-.9, .9), y0 + math.copysign(r.uniform(0, 6), y0), r.uniform(.3, .9)
+                        self.add(m["trunk"][r.integers(len(m["trunk"]))], (x, y, float(self.z(x, y)) - .1), (0, 0, r.uniform(0, 6)), (s, s, 1.1))
             for _ in range(int(78 * q)):
                 x, y = r.uniform(-17, 17), r.uniform(-24, 25)
-                if self.meadow is not None and y > self.meadow - 1:
+                if self.meadow is not None and y > self.meadow + 1.5:
                     continue
-                self.add(m["canopy"][r.integers(2)], (x, y, r.uniform(8, 13) + (2.5 if abs(x) < 3 else 0)), (r.normal(0, .2), r.normal(0, .2), r.uniform(0, 6)), r.uniform(.8, 1.5))
+                self.add(m["canopy"][r.integers(len(m["canopy"]))], (x, y, r.uniform(8, 13) + (2.5 if abs(x) < 3 else 0)), (r.normal(0, .2), r.normal(0, .2), r.uniform(0, 6)), r.uniform(.8, 1.5))
 
 
 _shapes = {}
@@ -416,18 +304,11 @@ _shapes = {}
 
 def shapes(kit):
     if not _shapes:
-        r = kit.rng
-        L, st = kit.leaf, kit.stem
-        P = kit.proto
-        _shapes.update(
-            grass=[P(f"Grass {i}", grass(r), [L[i % 3]]) for i in range(4)],
-            fern=[P(f"Fern {i}", fern(r), [L[i], st]) for i in range(3)],
-            broad=[P(f"Broadleaf {i}", broadleaf(r), [L[i], st]) for i in range(4)],
-            shroom=[P(f"Mushrooms {i}", mushrooms(r), [kit.cap, kit.pale]) for i in range(3)],
-            rock=[P(f"Rock {i}", boulder(r), [kit.rock], True) for i in range(3)],
-            trunk=[P(f"Trunk {i}", trunk(r), [kit.bark]) for i in range(3)],
-            canopy=[P(f"Canopy {i}", canopy(r), [L[3]]) for i in range(2)],
-            liana=[P(f"Liana {i}", liana(r), [L[i], kit.dirt]) for i in range(2)])
+        P = N.plant_mesh
+        _shapes.update({k: [P(kind, f"{label} {i}", 10 * i + 3) for i in range(n)] for k, kind, label, n in (
+            ("grass", "grass", "Grass", 5), ("fern", "fern", "Fern", 4), ("broad", "broadleaf", "Broadleaf", 4), ("bush", "bush", "Bush", 3), ("shroom", "mushrooms", "Mushrooms", 3),
+            ("rock", "boulder", "Rock", 4), ("trunk", "tree_trunk", "Trunk", 3), ("canopy", "canopy", "Canopy", 3), ("liana", "liana", "Liana", 3), ("litter", "fallen_leaves", "Litter", 5))})
+        _shapes["pebble"] = [P("boulder", f"Pebble {i}", 50 + i, n=16, m=10) for i in range(4)]
     return _shapes
 
 
@@ -456,46 +337,70 @@ class Snapper:
     def __init__(self, kit, i, loc, heading, h=1.7, size=1.0):
         r = np.random.default_rng(i + 40)
         if "Snapper skin" not in bpy.data.materials:
-            kit.mat("Snapper skin", "#4f7a2a", .45, bump=.2, bump_scale=14)
-            kit.mat("Snapper mouth", "#b01f4e", .28, subsurface=.25)
-            kit.mat("Snapper teeth", "#f2e8c0", .35)
-            kit.glow("Snapper spots", "#ff7ab0", 2.2)
-        M = [bpy.data.materials[n] for n in ("Snapper skin", "Snapper mouth", "Snapper teeth", "Snapper spots")]
+            K = kit.K
+            K.material_maps(material="Snapper skin", kind="vine", tile=.5, projection="uv", colors=["#1d2c0c", "#93a53c"], normal_strength=1.5)
+            K.material_layer(material="Snapper skin", kind="leather", where="paint", channel=0, amount=.5, softness=.55, tile=.12, colors=["#3a0a1c", "#b0304a"])
+            K.material_maps(material="Snapper mouth", kind="skin", tile=.22, projection="uv", colors=["#4a0618", "#d8405f"], normal_strength=2)
+            for m_, wet in (("Snapper mouth", .8), ("Snapper skin", .25)):
+                b_ = next(x for x in bpy.data.materials[m_].node_tree.nodes if x.type == "BSDF_PRINCIPLED")
+                b_.inputs["Coat Weight"].default_value, b_.inputs["Coat Roughness"].default_value = wet, .12
+                b_.inputs["Subsurface Weight"].default_value, b_.inputs["Subsurface Scale"].default_value = .18, .03
+            kit.mat("Snapper teeth", "#e9ddb0", .28, subsurface=.2, coat=.5)
+            kit.glow("Snapper spots", "#ff7ab0", 1.3)
+        M = [bpy.data.materials[n] for n in ("Snapper skin", "Snapper mouth", "Snapper teeth", "Snapper spots")] + [plant_material("Plant heart leaf")]
         self.root = empty(f"Snapper {i}", loc)
         self.root.rotation_euler.z = heading
         q = np.linspace(0, 1, 14)[:, None]
         c = np.stack([.10 * np.sin(q[:, 0] * 5), .38 * np.sin(q[:, 0] * math.pi) * .9, h * q[:, 0]], -1)
-        ps = [tube(c, np.linspace(.085, .045, 14) * size, n=12)]
-        for j in range(3, 13):
-            a = r.uniform(0, math.tau)
-            ps.append(tube([c[j], c[j] + np.array([math.cos(a), math.sin(a), .3]) * .10], [.014, .002], n=6, mat=2))
+        ps = []
         for a in range(7):
-            t = a / 7 * math.tau
-            ps.append(blade((0, 0, .02), (math.cos(t), math.sin(t), .55), .75 * size, .15, .7, .3, n=10))
-        build_mesh(f"Snapper {i} stalk", Part.join(ps), M, self.root)
+            t = a / 7 * math.tau + r.uniform(-.2, .2)
+            ps.append(card((0, 0, .02), (math.cos(t), math.sin(t), r.uniform(.4, .8)), .8 * size, .34, .7, .22, 10, 5, mat=4, curl=.3, shape="heart"))
+        ps.append(ball((0, 0, .02), (.17 * size, .17 * size, .10 * size), 24, 12))
+        build_mesh(f"Snapper {i} base", Part.join(ps), M, self.root)
+        st = vine(f"Snapper {i} stalk", c, .085 * size, [M[0], plant_material("Plant leaf")], leaves=5, cords=4, tail=.35, thorns=34, seed=i, leaf=.16)
+        st.parent = self.root
         self.head = empty(f"Snapper {i} head", tuple(c[-1]), self.root)
         self.jaws = []
         for sg in (1, -1):
-            el = np.linspace(0, math.pi / 2, 14)[:, None]
-            az = np.linspace(0, math.tau, 40, endpoint=False)[None]
+            el = np.linspace(0, math.pi / 2, 30)[:, None]
+            az = np.linspace(0, math.tau, 96, endpoint=False)[None]
             rim = np.array([.34, .44, .25]) * size
+            ph = r.uniform(0, 6)
 
-            def shell(k, el=el, az=az, sg=sg, rim=rim):
-                x = np.cos(el) * np.sin(az) * rim[0] * k
-                y = -np.cos(el) * np.cos(az) * rim[1] * k - rim[1] * .92
-                return np.stack(np.broadcast_arrays(x, y, sg * np.sin(el) * rim[2] * k), -1)
-            ps = [grid(shell(1.0), closed=True), grid(shell(.90), closed=True, mat=1)]
-            a, b = shell(1.0)[0], shell(.90)[0]
-            ps.append(grid(np.stack([a, (a + b) / 2 - (0, 0, sg * .012), b]), closed=True))
-            for t in np.linspace(-2.25, 2.25, 17):
-                p = np.array([math.sin(t) * rim[0] * .95, -math.cos(t) * rim[1] * .95 - rim[1] * .92, 0])
-                o = np.array([math.sin(t), -math.cos(t), 0])
-                ln = .17 * size * (.7 + .3 * math.cos(t))
-                ps.append(tube([p, p + o * ln * .35 - (0, 0, sg * ln * .6), p + o * ln * .30 - (0, 0, sg * ln * 1.15)], [.020 * size, .013 * size, .002], n=7, mat=2))
-            for _ in range(9):
+            def shell(k, inner, el=el, az=az, sg=sg, rim=rim, ph=ph):
+                if inner:  # ridged gums and a soft palate
+                    q = 1 + .030 * np.sin(el * 26) * np.cos(el) + .02 * np.sin(az * 9 + ph)
+                else:  # swollen ribs, warts, a puckered lip
+                    q = (1 + .040 * np.cos(az * 11 + .5 * np.sin(el * 5)) * np.sin(el * 2) ** .7 + .018 * np.sin(az * 23 + el * 17 + ph) * np.sin(el * 13 + ph)
+                         + .10 * np.exp(-(el / .10) ** 2) * (1 + .25 * np.sin(az * 31)))
+                x = np.cos(el) * np.sin(az) * rim[0] * k * q
+                y = -np.cos(el) * np.cos(az) * rim[1] * k * q - rim[1] * .92
+                return np.stack(np.broadcast_arrays(x, y, sg * np.sin(el) * rim[2] * k * q), -1)
+            uv = np.stack(np.broadcast_arrays(az / math.tau * 4, el / math.pi * 2), -1)
+            out, inn = grid(shell(1.0, False), uv, closed=True), grid(shell(.88, True), uv, closed=True, mat=1)
+            out.wrap[:] = inn.wrap[:] = 4
+            blush = np.broadcast_to(np.exp(-(el / .42) ** 2) * .9 + .15 * np.sin(az * 11), (30, 96)).ravel()  # red round the lips
+            out.tint = np.stack([np.clip(blush, 0, 1), 0 * blush, 0 * blush, 1 + 0 * blush], -1)
+            ps = [out, inn]
+            a, b = shell(1.0, False)[0], shell(.88, True)[0]
+            ps.append(grid(np.stack([a, a * .6 + b * .4 - (0, 0, sg * .022 * size), a * .3 + b * .7 - (0, 0, sg * .020 * size), b]), closed=True, mat=1))
+            for t in np.linspace(-2.3, 2.3, 25):  # long outer fangs and a second row behind
+                for row, (kr, big) in enumerate(((.96, 1.0), (.84, .55))):
+                    tt = t + row * .09 + r.uniform(-.03, .03)
+                    p = np.array([math.sin(tt) * rim[0] * kr, -math.cos(tt) * rim[1] * kr - rim[1] * .92, 0])
+                    o = np.array([math.sin(tt), -math.cos(tt), 0])
+                    ln = .16 * size * big * (.65 + .35 * math.cos(tt)) * r.uniform(.75, 1.2)
+                    dn = np.array([0, 0, -sg * ln])
+                    ps.append(tube([p - dn * .1, p + o * ln * .22 + dn * .35, p + o * ln * .30 + dn * .75, p + o * ln * .18 + dn * 1.15], np.array([.017, .013, .008, .0012]) * size * (.6 + .4 * big), n=8, mat=2))
+            if sg < 0:  # a tongue that lolls
+                q_ = np.linspace(0, 1, 16)
+                tg = tube(np.stack([.04 * np.sin(q_ * 5) * size, -rim[1] * (.5 + 1.1 * q_), -rim[2] * (.62 - .55 * np.sin(q_ * 2.4))], -1), np.interp(q_, [0, .6, 1], [.075, .06, .014]) * size, flat=.42, n=18, up=(0, 0, 1), mat=1)
+                ps.append(tg)
+            for _ in range(11):
                 t, e = r.uniform(0, math.tau), r.uniform(.5, 1.4)
-                p = np.array([math.cos(e) * math.sin(t) * rim[0], -math.cos(e) * math.cos(t) * rim[1] - rim[1] * .92, sg * math.sin(e) * rim[2]]) * (.89, .97, .89)
-                ps.append(ball(p, (.020 * size,) * 3, 8, 6, mat=3))
+                p = np.array([math.cos(e) * math.sin(t) * rim[0], -math.cos(e) * math.cos(t) * rim[1] - rim[1] * .92, sg * math.sin(e) * rim[2]]) * (.87, .95, .87)
+                ps.append(ball(p, (.014 * size * r.uniform(.6, 1.3),) * 3, 8, 6, mat=3))
             self.jaws.append(build_mesh(f"Snapper {i} jaw {sg}", Part.join(ps), M, self.head))
         self.parts = [x for x in S.objects if x.name.startswith(f"Snapper {i} ") and x.type == "MESH"]
 
@@ -532,13 +437,21 @@ def creeper(name, pts, radius, keys, m, bud=None, tail=.55):
     return o
 
 
+def cracks(d, r, seeds, width):
+    """0 on a crack, 1 between: cells on a ball."""
+    c = unit(r.normal(size=(seeds, 3)))
+    w = d + .05 * np.sin(d[:, [1, 2, 0]] * 17) + .03 * np.sin(d[:, [2, 0, 1]] * 31)
+    m = np.sort(np.arccos(np.clip(unit(w) @ c.T, -1, 1)), 1)
+    return smooth(0, width, m[:, 1] - m[:, 0])
+
+
 def guardian(kit, k, y):
     """A face as big as a house. Returns its parts; the mouth is a doorway when the jaw sinks."""
     r = np.random.default_rng(3)
     root = empty("Guardian", O(k, 0, y))
     eye = kit.glow("Guardian eyes", "#ffb03a", 0)
     dark = kit.mat("Guardian throat", "#1a0c12", .9)
-    b = ball((0, 0, 0), (1, 1, 1), 220, 150)
+    b = ball((0, 0, 0), (1, 1, 1), 340, 230)
     d = unit(b.v)
     x, z, front = d[:, 0], d[:, 2], smooth(-.1, .5, d[:, 1])
     f = np.ones(len(d))
@@ -554,6 +467,8 @@ def guardian(kit, k, y):
     v[:, 1] += bump * front
     crack = .035 * np.sin(x * 23 + 3 * np.sin(z * 9)) * np.sin(z * 19 + 2 * np.sin(x * 11)) + .02 * np.sin(x * 51) * np.sin(z * 47)
     v += d * crack[:, None]
+    big, fine = cracks(d, r, 46, .07), cracks(d, r, 230, .035)
+    v += d * (-.13 * (1 - big) - .045 * (1 - fine) + .03 * np.sin(d @ (13, 7, 11)) * np.sin(d @ (5, 17, 9)))[:, None]
     v[:, 2] += 3.55
     cut = 2.02 + .06 * np.sin(v[:, 0] * 6)
     v[:, 2] = np.maximum(v[:, 2], cut)
@@ -568,7 +483,7 @@ def guardian(kit, k, y):
         t.v = t.v * (.78, 1.5, 1.0) + (sg * 2.02, .05, 1.0)
         ps.append(t)
     top = build_mesh("Guardian head", Part.join(ps), [kit.rock], root)
-    jaw = ball((0, 0, 0), (1, 1, 1), 120, 60)
+    jaw = ball((0, 0, 0), (1, 1, 1), 260, 130)
     q = unit(jaw.v)
     f = np.ones(len(q))
     for _ in range(18):
@@ -576,6 +491,7 @@ def guardian(kit, k, y):
         c = q @ p
         f = np.minimum(f, np.where(c > .05, h / np.maximum(c, .05), 9))
     jaw.v = q * f[:, None] * (1.80, 2.0, 1.5) + (0, .16, 1.0)
+    jaw.v += q * (-.11 * (1 - cracks(q, r, 30, .08)) - .04 * (1 - cracks(q, r, 150, .04)))[:, None]
     jaw.v[:, 1] += .35 * gauss(q[:, 0] / .4, (q[:, 2] + .1) / .35) * smooth(0, .5, q[:, 1])
     jaw.v[:, 2] = np.minimum(jaw.v[:, 2], 1.86)
     ps = [jaw]
@@ -608,6 +524,29 @@ def guardian(kit, k, y):
         o.rotation_euler = (-math.sin(a) * math.cos(e) * .9, math.cos(a) * math.cos(e) * .9, a)
         o.scale = (r.uniform(.7, 1.2),) * 3
         hair.append(o)
+    for i in range(17):  # roots and creepers hang from its brow and cheeks
+        a = r.uniform(.15, math.pi - .15)
+        o = bpy.data.objects.new(f"Guardian creeper {i}", m["liana"][i % 3])
+        S.collection.objects.link(o)
+        o.parent = root
+        e = r.uniform(.1, .8)
+        x_ = math.cos(a) * math.cos(e) * 2.85
+        o.location = (x_, math.sin(a) * math.cos(e) * 2.35, 3.55 + math.sin(e) * 3.0)
+        o.rotation_euler.z = r.uniform(0, 6)
+        o.scale = (.75, .75, r.uniform(.12, .26) * (.6 if abs(x_) < 1.5 else 1.3))
+        hair.append(o)
+    nt = eye.node_tree  # fire behind the eye: bright at the centre, embers at the rim
+    b_ = next(x for x in nt.nodes if x.type == "BSDF_PRINCIPLED")
+    lw, ramp, nz, ad = (nt.nodes.new(t) for t in ("ShaderNodeLayerWeight", "ShaderNodeValToRGB", "ShaderNodeTexNoise", "ShaderNodeMath"))
+    lw.inputs[0].default_value, nz.inputs["Scale"].default_value = .5, 9
+    ad.operation, ad.inputs[1].default_value = "MULTIPLY_ADD", .5
+    nt.links.new(nz.outputs[0], ad.inputs[0])
+    nt.links.new(lw.outputs["Facing"], ad.inputs[2])
+    nt.links.new(ad.outputs[0], ramp.inputs[0])
+    el_ = ramp.color_ramp.elements
+    el_[0].position, el_[0].color, el_[1].position, el_[1].color = .28, rgba("#fff0b8"), 1.0, rgba("#5a0f00")
+    el_.new(.55).color = rgba("#ff9a22")
+    nt.links.new(ramp.outputs[0], b_.inputs["Emission Color"])
     back = build_mesh("Guardian throat", ball((0, -.75, 1.0), (2.2, .5, 2.2), 30, 20), [dark], root)
     return dict(root=root, top=top, jaw=jaw, eyes=eyes, brows=brows, hair=hair, eye=eye, back=back, all=[top, jaw, *eyes, *brows, *hair, back])
 

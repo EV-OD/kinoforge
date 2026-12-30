@@ -284,7 +284,7 @@ def arm_track(rig: Rig, side: str, keys: list[tuple[float, ArmPose]], seed=0):
 # ---- walking
 
 GAITS = {  # speed m/s for a 0.85 m leg, step/leg ratio at that speed, duty, arm swing, elbow, lean, bounce, head pitch, width, sway, heel rise, clearance
-    "natural": dict(speed=1.25, step=.74, duty=.62, arm=24, elbow=14, lean=2, crouch=.006, head=2, width=.72, sway=1.0, rise=52, lift=.10),
+    "natural": dict(speed=1.18, step=.80, duty=.62, arm=24, elbow=14, lean=2, crouch=.006, head=2, width=.72, sway=1.0, rise=52, lift=.10),
     "happy": dict(speed=1.45, step=.82, duty=.60, arm=36, elbow=34, lean=-1, crouch=.010, head=-6, width=.75, sway=1.3, rise=60, lift=.17, hop=.022),
     "sad": dict(speed=.70, step=.52, duty=.68, arm=9, elbow=8, lean=9, crouch=.022, head=20, width=.75, sway=.9, rise=34, lift=.05),
     "tired": dict(speed=.75, step=.50, duty=.68, arm=13, elbow=10, lean=12, crouch=.035, head=14, width=.95, sway=1.7, rise=34, lift=.05),
@@ -311,9 +311,18 @@ def polyline(points, step=.04):
     return u, np.stack([np.interp(u, s, p[:, i]) for i in (0, 1)], -1)
 
 
+def drift(rng, *rates):
+    """Slow, never repeating wander between about -1 and 1: the small irregularity of a living body."""
+    w = [(r * rng.uniform(.8, 1.25), rng.uniform(0, math.tau), 1 / (i + 1)) for i, r in enumerate(rates)]
+    tot = sum(a for *_, a in w)
+    return lambda t: sum(a * np.sin(math.tau * f * t + p) for f, p, a in w) / tot
+
+
 def walk(rig: Rig, points, start: int, fps: float, style="natural", speed=None, ground=None, **tweak) -> dict:
     """Plan footsteps along a path, then solve the whole body around feet that never slide."""
     g = {**GAITS[style], **tweak}
+    hum = float(g.get("human", 1))  # 0 = a perfect machine, 1 = a person
+    rng = np.random.default_rng(int(g.get("seed", start * 7 + 3)))
     leg = rig.length("thigh.L") + rig.length("shin.L")
     ankle = rig.h["foot.L"]
     k = leg / .85
@@ -335,7 +344,9 @@ def walk(rig: Rig, points, start: int, fps: float, style="natural", speed=None, 
     head_s = np.convolve(np.pad(head0, pad, "edge"), ker / ker.sum(), "valid")
     z_at = ground or (lambda x, y: 0.0)
     first = 1 if g.get("first", "L") == "L" else -1
-    land = [t0 + (i - .5) * T for i in range(1, N + 1)]
+    # no two steps are alike, and one leg is always a little quicker than the other
+    limp = .022 * hum * rng.choice([-1, 1])
+    land = [t0 + (i - .5) * T + T * (limp * (-1) ** i + float(np.clip(rng.normal(0, .022), -.05, .05)) * hum) for i in range(1, N + 1)]
     land.append(land[-1] + T * .95)
     total = land[-1] + .30
     n = int(math.ceil(total * fps)) + 1
@@ -365,13 +376,16 @@ def walk(rig: Rig, points, start: int, fps: float, style="natural", speed=None, 
 
     width = abs(rig.h["thigh.L"].x) * g["width"]
     # footprints per side: (s, t_land, t_lift)
-    prints = {1: [[0, -1, None]], -1: [[0, -1, None]]}
+    side = rng.normal(0, 1, (2, 3))
+    prints = {1: [[0, -1, None, 1, 7]], -1: [[0, -1, None, 1, 7]]}
     for i, tl in enumerate(land):
         sd = first * (1 if i % 2 == 0 else -1)
         s_new = min((i + 1) * step, D)
+        if i < N - 1:
+            s_new = min(s_new + step * hum * float(np.clip(rng.normal(0, .030), -.06, .06)), D)
         dur = sw if 0 < i < N else sw * .92
         prints[sd][-1][2] = tl - dur
-        prints[sd].append([s_new, tl, None])
+        prints[sd].append([s_new, tl, None, 1 + hum * float(np.clip(rng.normal(0, .10), -.2, .2)), 7 + hum * (1.6 * side[(sd + 1) // 2][0] + float(rng.normal(0, 1.3)))])
     ball = rig.t["foot.L"]
     heel = Vector((ankle.x, ankle.y + .030 * leg / .48, 0))
 
@@ -381,19 +395,19 @@ def walk(rig: Rig, points, start: int, fps: float, style="natural", speed=None, 
     def rise(i, p):
         return g["rise"] * min(1, abs(p[i + 1][0] - p[i][0]) / (1.7 * step) + .15)
 
-    def planted(sd, s, pitch):
-        """Ankle world position and heading for a foot planted at s, rolled by pitch (+ = toes up, - = heel up)."""
-        q, h = pos(s, sd * width)
+    def planted(sd, p, pitch):
+        """Ankle world position and heading for a footprint, rolled by pitch (+ = toes up, - = heel up)."""
+        q, h = pos(p[0], sd * width * p[3])
         z = z_at(*q)
         pv = heel if pitch > 0 else Vector((ball.x, ball.y, 0))
         a = Vector((0, ankle.y, ankle.z)) - Vector((0, pv.y, pv.z))
         a = rot("x", -pitch) @ a + Vector((0, pv.y, pv.z)) - Vector((0, ankle.y, 0))
-        a = rot("z", math.degrees(h) + 90 + sd * 7) @ a
-        return Vector((q[0], q[1], z)) + a, h
+        a = rot("z", math.degrees(h) + 90 + sd * p[4]) @ a
+        return Vector((q[0], q[1], z)) + a, h + math.radians(sd * (p[4] - 7))
 
     def foot(sd, t):
         p = prints[sd]
-        for i, (s, tl, to) in enumerate(p):
+        for i, (_, tl, to, *_) in enumerate(p):
             if to is None or t < to:
                 if t >= tl or i == 0:
                     hs = strike(i, p) * (1 - ease((t - tl) / (.17 * 2 * T))) if i else 0
@@ -402,20 +416,20 @@ def walk(rig: Rig, points, start: int, fps: float, style="natural", speed=None, 
                         a0 = to - (.36 if duty > .5 else .22) * 2 * T
                         x = min(1, max(0, (t - a0) / (to - a0)))
                         up = rise(i, p) * x ** 1.45
-                    a, h = planted(sd, s, hs if hs > up else -up)
+                    a, h = planted(sd, p[i], hs if hs > up else -up)
                     return a, h, (hs if hs > up else -up), min(up, 44), True
                 break
         i = next(i for i, q in enumerate(p) if q[2] is not None and q[2] <= t < p[i + 1][1])
-        s, _, to = p[i]
-        s2, tl2, _ = p[i + 1]
+        s, _, to, *_ = p[i]
+        s2, tl2, *_ = p[i + 1]
         x = (t - to) / (tl2 - to)
         r0, r1 = -rise(i, p), strike(i + 1, p)
-        a0, h0 = planted(sd, s, r0)
-        a1, h1 = planted(sd, s2, r1)
+        a0, h0 = planted(sd, p[i], r0)
+        a1, h1 = planted(sd, p[i + 1], r1)
         e = x * x * (3 - 2 * x) * .75 + x * .25
         a = a0.lerp(a1, e)
         amp = g["lift"] * leg * min(1, abs(s2 - s) / (1.2 * step) + .25)
-        a.z += amp * (math.sin(math.pi * x ** .72) ** 1.4)
+        a.z += amp * (1 + .22 * hum * math.sin(i * 2.7 + sd)) * (math.sin(math.pi * x ** .72) ** 1.4)
         pitch = r0 * (1 - ease(x / .62)) + (r1 + 3) * ease((x - .45) / .5)
         return a, h0 + (h1 - h0) * e, pitch, 44 * max(0, 1 - x * 4) * (r0 < -20), False
 
@@ -425,6 +439,8 @@ def walk(rig: Rig, points, start: int, fps: float, style="natural", speed=None, 
     env = np.clip(vel / v, 0, 1.15)
     env = np.convolve(np.pad(env, 3, "edge"), np.ones(7) / 7, "valid")
     phase = np.interp(ts, [land[0] - T, *land], [0, *[(i + 1) * math.pi for i in range(len(land))]])
+    if duty > .5:  # the body slows as it climbs over the standing leg and falls forward into the next step
+        sb = np.clip(sb + hum * .016 * leg * env * np.sin(2 * phase), 0, D)
     root = []
     for s in sb:
         q, h = pos(s, 0)
@@ -432,8 +448,16 @@ def walk(rig: Rig, points, start: int, fps: float, style="natural", speed=None, 
     root = np.array(root)
     root[:, 2] = np.convolve(np.pad(root[:, 2], 6, "edge"), np.hanning(15)[1:-1] / np.hanning(15).sum(), "valid")
     sway = -first * np.sin(phase) * env * abs(rig.h["thigh.L"].x) * .36 * g["sway"]
-    yaw = first * np.cos(phase) * env * (6.0 if duty > .5 else 9)  # degrees, + turns left side back
-    drop = first * np.sin(phase) * env * 3.6 * g["sway"]
+    amp = 1 + .16 * hum * drift(rng, .45, .9)(ts)
+    yaw = first * np.cos(phase) * env * (6.0 if duty > .5 else 9) * amp  # degrees, + turns left side back
+    drop = first * np.sin(phase + .30 * hum) * env * 3.8 * g["sway"] * amp
+    turn = first * np.cos(phase - .30 * hum) * env * (6.0 if duty > .5 else 9) * amp  # the chest answers a moment later
+    look, nod, tilt, roll, bend = (drift(rng, a, b)(ts) * hum for a, b in ((.17, .41), (.23, .5), (.15, .37), (.31, .7), (.27, .6)))
+    swing_amp = {sd: (1 + .09 * hum * side[(sd + 1) // 2][1]) * (1 + .20 * hum * drift(rng, .33, .8)(ts)) for sd in (1, -1)}
+    lag = {sd: .22 + .10 * hum * (.6 + .3 * float(np.tanh(side[(sd + 1) // 2][2]))) for sd in (1, -1)}
+    ahead = 3.5 * hum * np.clip(1 - abs(ts - land[0] * .55) / (land[0] * .75), 0, 1)  # leaning into the first step
+    over = ts - land[-1]
+    settle = np.where(over > -.12, -3.2 * hum * np.exp(-np.maximum(over, 0) * 5) * np.sin(np.clip(over + .12, 0, 9) * 9), 0) * min(1, v / 1.1)
     hipz = rig.h["thigh.L"].z
     rows: dict[str, list] = {}
     hip_loc = []
@@ -451,10 +475,13 @@ def walk(rig: Rig, points, start: int, fps: float, style="natural", speed=None, 
             if st:
                 lim.append(q.z + math.sqrt(max(Lmax ** 2 - d2, .2 * leg ** 2)))
         zmax[i] = min(lim) - hipz
-    r = max(1, int(.03 * fps))
+    r = max(1, round((.03 + .03 * hum * (duty > .5)) * fps))
     low = np.array([zmax[max(0, i - r): i + r + 1].min() for i in range(n)])
     w = np.hanning(2 * r + 3)[1:-1]
     low = np.convolve(np.pad(low, r, "edge"), w / w.sum(), "valid")
+    if duty > .5:  # the knee gives as it takes the weight, then straightens
+        give = sum(np.exp(-((ts - tl - .24 * T) / (.17 * T)) ** 2) for tl in land)
+        low -= hum * g.get("give", .020) * leg * give * np.minimum(1, env * 1.2)
     low -= g["crouch"] * leg * np.minimum(1, env * 1.2)
     if g.get("hop"):
         low += g["hop"] * leg * env * (np.cos(2 * phase + (0 if duty < .5 else math.pi)) * .5 + (.5 if duty < .5 else -.5))
@@ -467,10 +494,12 @@ def walk(rig: Rig, points, start: int, fps: float, style="natural", speed=None, 
         D = {"hips": Dp}
         lean = g["lean"] * min(1, env[i] * 1.3)
         breath = math.sin(ts[i] * 1.7) * .6
-        D["spine"] = rot("z", yaw[i] * .1) @ rot("y", -drop[i] * .35) @ rot("x", lean * .7)
-        D["chest"] = rot("z", -yaw[i] * .75) @ rot("y", -drop[i] * .45) @ rot("x", lean + breath)
-        D["neck"] = rot("z", -yaw[i] * .3) @ rot("x", lean * .6 + g["head"] * .4 * min(1, env[i]))
-        D["head"] = rot("z", -yaw[i] * .08) @ rot("y", drop[i] * .15) @ rot("x", g["head"] * min(1, env[i]) + 1.2 * math.cos(2 * phase[i] - .5) * env[i])
+        lead = lean + ahead[i] + settle[i] + .9 * bend[i]
+        D["spine"] = rot("z", yaw[i] * .1) @ rot("y", -drop[i] * .35 + .8 * roll[i]) @ rot("x", lead * .7)
+        D["chest"] = rot("z", -turn[i] * .85 + look[i]) @ rot("y", -drop[i] * .55 + 1.2 * roll[i]) @ rot("x", lead + breath)
+        D["neck"] = rot("z", -turn[i] * .3 + 2.2 * look[i]) @ rot("x", lead * .6 + g["head"] * .4 * min(1, env[i]) + .7 * nod[i])
+        D["head"] = (rot("z", -turn[i] * .08 + 4.5 * look[i]) @ rot("y", drop[i] * .15 + 2.0 * tilt[i])
+                     @ rot("x", g["head"] * min(1, env[i]) + 1.8 * nod[i] + (1.2 + .5 * hum) * math.cos(2 * phase[i] - .5 - .35 * hum) * env[i]))
         for sd, sn in ((1, "L"), (-1, "R")):
             a, h, pitch, tb, st = feet[sd][i]
             q = inv @ (a - Vector(root[i, :3]))
@@ -487,16 +516,17 @@ def walk(rig: Rig, points, start: int, fps: float, style="natural", speed=None, 
             D[f"toe.{sn}"] = Rh @ rot("x", -(pitch + tb)) if tb else D[f"foot.{sn}"]
             # arms swing against the leg on their side, elbow and wrist trailing
             c0 = first * sd
-            swing = c0 * np.cos(phase[i] - .22) * env[i]  # + = arm forward
-            fore = c0 * np.cos(phase[i] - .62) * env[i]
+            k_ = swing_amp[sd][i]
+            swing = c0 * np.cos(phase[i] - lag[sd]) * env[i] * k_  # + = arm forward
+            fore = c0 * np.cos(phase[i] - lag[sd] - .40 - .15 * hum) * env[i] * k_
             ang = -swing * g["arm"] + g["arm"] * .12 * env[i] - lean * .4
-            inw = sd * (5 - 2 * abs(swing))
-            Da = rot("z", -yaw[i] * .5) @ rot("y", inw) @ rot("x", ang)
+            inw = sd * (5 + 1.5 * hum * side[(sd + 1) // 2][1] * .4 - 2 * abs(swing)) + .8 * roll[i]
+            Da = rot("z", -turn[i] * .5) @ rot("y", inw) @ rot("x", ang)
             flex = g["elbow"] * (.55 + .45 * env[i]) + (13 if g["elbow"] < 50 else 10) * max(-.6, fore) * env[i]
-            Df = Da @ rot("z", sd * -14) @ rot("x", -flex)
+            Df = Da @ rot("z", sd * (-14 - 7 * hum * max(0, fore))) @ rot("x", -flex)
             D[f"shoulder.{sn}"] = D["chest"] @ rot("z", -sd * 2.5 * swing)
             D[f"upper_arm.{sn}"], D[f"forearm.{sn}"] = Da, Df
-            D[f"hand.{sn}"] = Df @ rot("x", -5 * c0 * np.cos(phase[i] - 1.1) * env[i]) @ rot("y", sd * 6)
+            D[f"hand.{sn}"] = Df @ rot("x", -(5 + 4 * hum) * c0 * np.cos(phase[i] - lag[sd] - .9 - .3 * hum) * env[i] * k_) @ rot("y", sd * 6)
             fist = min(1, max(0, (g["elbow"] - 40) / 40)) * .7
             hand = {f: tuple(x + (y - x) * fist + (2.5 * math.sin(phase[i] - 1.3) if j < 2 else 0) for j, (x, y) in enumerate(zip(HANDS["relaxed"][f], HANDS["fist"][f]))) for f in FINGERS}
             for b, bq in finger_basis(hand, sn).items():

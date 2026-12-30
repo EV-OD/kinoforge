@@ -74,7 +74,7 @@ async function watch(b) {
   const { playhead, ...e } = S.edit, live = e.strips.some((s) => /scene/i.test(s.type)), key = JSON.stringify([S.project, e]);
   if (live || watched?.key !== key) {
     b.disabled = true; b.textContent = "Preparing";
-    let j = await run("render_video", { quality: live ? "draft" : "good" });
+    let j = await run("render_video", { quality: live ? "preview" : "good" });
     while (j?.state === "running") {
       await new Promise((r) => setTimeout(r, 500));
       j = (await run("render_status", { id: j.id }))?.[0];
@@ -329,7 +329,7 @@ function renderDialog() {
   const src = h("select", { "aria-label": "What to render" }, (S.edit.strips.length ? [["edit", "The edit"]] : []).concat(S.scenes.filter((s) => s !== "Edit").map((s) => [s, `Scene: ${s}`])).map(([v, t]) => h("option", { value: v, selected: edit() ? v === "edit" : v === S.scene }, t)));
   const kind = h("select", { "aria-label": "Output" }, [[".mp4", "Video (MP4)"], [".mov", "Video (ProRes)"], [".webm", "Video (WebM)"], ["_####.png", "PNG sequence"], ["_####.exr", "EXR sequence"], [".png", "Still of this frame"]].map(([v, t]) => h("option", { value: v }, t)));
   const eng = h("select", { "aria-label": "Engine" }, [["", "Scene's own engine"], ["eevee", "EEVEE"], ["cycles", "Cycles"], ["workbench", "Workbench"]].map(([v, t]) => h("option", { value: v }, t)));
-  const q = h("select", { "aria-label": "Quality" }, [["draft", "Draft, half size"], ["good", "Good"], ["master", "Master"]].map(([v, t]) => h("option", { value: v, selected: v === "good" }, t)));
+  const q = h("select", { "aria-label": "Quality" }, [["preview", "Preview, fastest"], ["draft", "Draft, half size"], ["good", "Good"], ["master", "Master"]].map(([v, t]) => h("option", { value: v, selected: v === "good" }, t)));
   const path = h("input", { value: `${localStorage.kfOut || "~/Movies"}/${$("#project").textContent.replace(" (edited)", "") || "render"}`, "aria-label": "Save as" });
   const d = dialog("Render", field("Source", src), field("Output", kind), field("Engine", eng), field("Quality", q), field("Save as", path), h("div", { class: "end" }, h("button", { onclick: () => d.close() }, "Cancel"), h("button", { class: "primary", onclick: async () => {
     const p = path.value.replace(/\.\w{3,4}$/, ""), e = eng.value ? { engine_name: eng.value } : {};

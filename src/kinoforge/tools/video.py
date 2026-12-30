@@ -247,12 +247,12 @@ def video_add_scene(scene: str, start: float | None = None, channel: int | None 
 
 @tool("video")
 def video_bake_scene(name: str, path: str | None = None, samples: int | None = None,
-                     quality: Literal["draft", "good", "master"] = "master") -> dict:
+                     quality: Literal["preview", "draft", "good", "master"] = "master") -> dict:
     """Render a live scene strip once and swap in the clip, so playback and every later export are fast. Voices, cuts and fades stay.
 
     path: where the clip goes; defaults to the project's cache folder
     samples: override the scene's render samples
-    quality: draft is half size, for a quick look
+    quality: preview is the fastest look; draft is half size
     """
     from .animation import fcurves
     from .render import render_video

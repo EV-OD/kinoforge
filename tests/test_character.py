@@ -35,11 +35,16 @@ def test_character_variants(kf, age, build, hair, outfit, extras):
     assert {"jaw_open", "blink.L", "smile.R", "press"} <= set(r["face_controls"])
     for n in r["objects"]:
         o = bpy.data.objects[n]
+        if o.type == "CURVES":  # single hairs ride on a bone
+            co = np.zeros(len(o.data.points) * 3)
+            o.data.points.foreach_get("position", co)
+            assert len(co) and np.isfinite(co).all() and o.parent and o.parent_bone, n
+            continue
         co = np.zeros(len(o.data.vertices) * 3)
         o.data.vertices.foreach_get("co", co)
         assert np.isfinite(co).all()
         assert all(v.groups for v in o.data.vertices), n  # everything follows the rig
-    top = max((bpy.data.objects[n].matrix_world @ v.co).z for n in r["objects"] for v in bpy.data.objects[n].data.vertices)
+    top = max((bpy.data.objects[n].matrix_world @ v.co).z for n in r["objects"] if bpy.data.objects[n].type == "MESH" for v in bpy.data.objects[n].data.vertices)
     assert r["height"] * .97 < top < r["height"] * 1.12
 
 
@@ -249,28 +254,47 @@ def test_full_hand_stays_still(kf, mira):
     assert "R" not in carrying(Rig(bpy.data.objects[mira]).arm, 30, 50)
 
 
-def test_lids_stay_outside_the_eye_all_through_a_blink(kf):
+@pytest.mark.parametrize("other", [{}, {"squint": .4}, {"squint": 1}, {"eyes_wide": 1}])
+def test_eye_never_shows_through_the_lids(kf, other):
+    """Seen from the front, the eyeball shows only between the two lid edges, through a whole blink, also while smiling."""
     import bpy
     from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
 
     kf.character_stylized(name="Lids", age="child")
     face = bpy.data.objects["Lids face"]
     k = face.data.shape_keys.key_blocks
     assert not [n for n in kf.face_set(character="Lids", expression="happy")["set"] if n.startswith("_")]
 
-    def co(n):
-        return np.array([v.co for v in k[n].data])
+    def tree(o, skin):
+        e = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        me = e.to_mesh()
+        t = BVHTree.FromPolygons([o.matrix_world @ v.co for v in me.vertices], [p.vertices[:] for p in me.polygons if not skin or p.material_index == 0])
+        e.to_mesh_clear()
+        return t
 
-    base, shut, arc = co("Basis"), co("blink.L"), co("_arc.L")
-    moved = np.linalg.norm(shut - base, axis=1) > 1e-3
-    assert np.abs(arc - base)[moved].max() > 1e-3
-    for t in (.25, .5, .75):
-        kf.face_set(character="Lids", values={"blink": t})
+    eyes = []
+    for s in "LR":
+        o = bpy.data.objects[f"Lids eye.{s}"]
+        pts = [o.matrix_world @ v.co for v in o.data.vertices]
+        c = sum(pts, Vector()) / len(pts)
+        eyes.append((tree(o, False), c, max(q.z for q in pts) - c.z))
+    seen, bad = [], []
+    for blink in (0, .12, .25, .5, .75, 1):
+        kf.face_set(character="Lids", values={"squint": 0, "eyes_wide": 0, **other, "blink": blink})
         bpy.context.view_layer.update()
-        assert abs(k["_arc.L"].value - 4 * t * (1 - t)) < .01
-    # half way, the lid edge is as far from the eye's centre as when it is open or shut
-    eye = bpy.data.objects["Lids eye.L"]
-    c = np.array(face.matrix_world.inverted() @ eye.matrix_world @ (sum((Vector(b) for b in eye.bound_box), Vector()) / 8))
-    d = lambda p: np.linalg.norm(p[moved] - c, axis=1).min()
-    half = (base + shut) / 2 + (arc - base)
-    assert d(half) > min(d(base), d(shut)) * .97 > d((base + shut) / 2)
+        assert abs(k["_arc.L"].value - 4 * blink * (1 - blink)) < .01
+        skin, total = tree(face, True), 0
+        for eye, c, r in eyes:
+            for dx in np.linspace(-.6, .6, 9):
+                col = []
+                for dz in np.linspace(-.9, .9, 37):
+                    at = Vector((c.x + dx * r, c.y - 1, c.z + dz * r))
+                    lid, ball = (t.ray_cast(at, Vector((0, 1, 0)))[3] for t in (skin, eye))
+                    col.append(bool(ball and (lid is None or lid > ball)))
+                if np.abs(np.diff(np.array(col, int))).sum() > 2 or (blink == 1 and any(col)):  # one opening, not eyeball coming through skin
+                    bad.append((blink, round(dx, 2), "".join(".#"[x] for x in col)))
+                total += sum(col)
+        seen.append(total)
+    assert not bad, bad
+    assert seen[-1] == 0 and seen == sorted(seen, reverse=True) and seen[0] > 60

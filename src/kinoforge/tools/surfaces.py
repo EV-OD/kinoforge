@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Literal
 
@@ -14,7 +16,9 @@ from ..core.util import existing, obj, out_path, select_only
 from .materials import ensure, principled
 
 Kind = Literal["fabric", "knit", "leather", "skin", "scales", "brick", "cobblestone", "tiles", "roof_tiles", "wood", "bark", "stone", "sand",
-               "snow", "hammered_metal", "grass", "paper", "clay"]
+               "snow", "hammered_metal", "grass", "paper", "clay", "moss", "forest_floor", "mud", "vine", "leaf", "heart_leaf", "fern", "foliage"]
+MAKER = 3  # raise when a pattern changes, so old pictures are not reused
+CUTOUTS = {"leaf", "heart_leaf", "fern", "foliage"}  # one picture each, with an outline: for cards, not for tiling
 
 
 def fft_noise(n, beta, rng, stretch=(1, 1)):
@@ -36,7 +40,8 @@ def cells(n, c, rng, jitter=.9, squash=1.0, offset=False):
     y, x = np.mgrid[0:n, 0:n] / n * c
     d1, d2, ident = np.full((n, n), 9.0), np.full((n, n), 9.0), np.zeros((n, n))
     iy, ix = y.astype(int), x.astype(int)
-    for oy in (-1, 0, 1):
+    far = 1 if squash > .6 else 2 if squash > .34 else 3
+    for oy in range(-far, far + 1):
         for ox in (-1, 0, 1):
             cy, cx = iy + oy, ix + ox
             p = pj[cy % c, cx % c]
@@ -52,6 +57,138 @@ def cells(n, c, rng, jitter=.9, squash=1.0, offset=False):
 def sm(a, b, x):
     t = np.clip((x - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
+
+
+def gauss_(t):
+    return np.exp(-np.square(t))
+
+
+def leaf_(u, v, f1, f2, f3, heart, rng, marks=True):
+    """One leaf standing up in the picture, stalk at the bottom. u: -0.5..0.5 across, v: 0..1 along."""
+    au, t = abs(u), np.clip(v, 1e-4, 1)
+    if heart:
+        w = .47 * np.sin(np.pi * np.clip(t * .93 + .07, 0, 1) ** .56) ** .82
+        w = np.where(t < .16, np.maximum(w, 0) * sm(-.03, .10, t + au * .16), w)
+        notch = sm(.0, .035, t - (.085 - au * .55)) if marks else 1
+    else:
+        w, notch = .30 * np.sin(np.pi * t ** .80) ** .95 * (1 - .25 * t), 1
+    w = w * (1 + .035 * np.sin(v * 95 + 7 * f3) + .02 * np.sin(v * 41))
+    a = sm(0, .012, w - au) * notch * sm(1.0, .985, v) * sm(0, .008, v)
+    rib = gauss_(u / (.016 * (1.15 - .8 * t)))
+    k = 8 if heart else 11
+    line = (v - au * (.62 if heart else .80) + .10 * au ** 2) * k
+    d = abs(line - np.round(line)) / k
+    side = gauss_(d / (.0062 * (1.2 - .8 * np.clip(au / np.maximum(w, 1e-3), 0, 1)))) * sm(1.02, .85, au / np.maximum(w, 1e-3)) * (np.round(line) > 0)
+    c1, c2, _ = cells(len(np.atleast_2d(u)), 30, rng) if marks and u.shape[0] == u.shape[1] else (0 * u, 0 * u + 1, 0)
+    net = 1 - sm(.0, .14, c2 - c1)
+    puff = np.clip(d * k * 2, 0, 1) ** .6
+    h = np.clip(.42 + .30 * puff + .06 * f1 - .22 * rib - .16 * side - .05 * net, 0, 1)
+    edge = sm(.55, 1, au / np.maximum(w, 1e-3))
+    tone = np.clip(.22 + .30 * f3 + .16 * f2 + .14 * puff + .55 * rib + .34 * side + .08 * net + .10 * edge, 0, 1)
+    spots = sm(.80, .90, f2) * sm(.5, .7, f3)
+    return h, tone, np.clip(.40 + .16 * f2 + .10 * side + .25 * spots, 0, 1), ("#123a17", "#8fb24a"), .05, {"alpha": a, "brown": np.clip(.75 * spots + .55 * edge ** 5 * f3, 0, 1)}
+
+
+def frond(u, v, f1, f2, f3):
+    """A fern frond: leaflets on both sides of a stem, each with its own midrib and teeth."""
+    au, k = abs(u), 18
+    s = np.where(u > 0, 0, .5)
+    vv = (v - au * .42) * k + s
+    i, ph = np.floor(vv), vv % 1 - .5
+    at = np.clip((i + .5 - s) / k, 0, 1)
+    ln = .47 * np.sin(np.pi * np.clip(at * .94 + .05, 0, 1) ** .62) ** .9 * (1 - .35 * at)
+    q = np.clip(au / np.maximum(ln, 1e-3), 0, 1.2)
+    half = .50 * np.clip(1 - q, 0, 1) ** .34 * (1 + .14 * np.sin(au * 260))
+    a = np.maximum(sm(0, .10, half - abs(ph)) * (q < 1) * (at > .02), sm(0, .003, .0085 * (1.2 - v) - au))
+    rib, stem = gauss_(ph / .07) * (q < 1), gauss_(u / .009)
+    h = np.clip(.38 + .35 * (1 - (abs(ph) * 2) ** 2) - .15 * rib + .4 * stem + .06 * f1, 0, 1)
+    tone = np.clip(.14 + .40 * f3 + .20 * v + .22 * rib + .50 * stem + .12 * f2 + .15 * q, 0, 1)
+    return h, tone, .52 + .16 * f2, ("#0f3314", "#86ab42"), .03, {"alpha": a, "brown": np.clip(sm(.84, .95, f3) * .5 + .55 * stem * sm(.5, .0, v), 0, 1)}
+
+
+def stamp(n, rng, count, size, wrap=True, spread=None):
+    """Leaves laid over each other in one picture. Yields pixel index, leaf coordinates, and a random number per leaf."""
+    for j in range(count):
+        cx, cy, a, L = spread(j) if spread else (rng.random(), rng.random(), rng.uniform(0, 2 * np.pi), rng.uniform(*size))
+        r = int(L * n * .62) + 2
+        gy, gx = np.mgrid[-r:r + 1, -r:r + 1]
+        iy, ix = gy + int(cy * n), gx + int(cx * n)
+        ca, sa = np.cos(a), np.sin(a)
+        x, y = (ix / n - cx), (iy / n - cy)
+        u, v = (x * ca + y * sa) / L, (-x * sa + y * ca) / L + .5
+        if wrap:
+            iy, ix = iy % n, ix % n
+            ok = np.ones_like(iy, bool)
+        else:
+            ok = (iy >= 0) & (iy < n) & (ix >= 0) & (ix < n)
+        ok &= (v > 0) & (v < 1) & (abs(u) < .5)
+        yield j, iy[ok], ix[ok], u[ok], v[ok], rng.random()
+
+
+def litter(n, rng, f1, f2, f3):
+    """Forest floor: dark earth under fallen leaves, twigs and bits of moss."""
+    d1, _, i = cells(n, 26, rng, 1.0)
+    crumb = np.clip(1 - (d1 / .55) ** 2, 0, 1) * i
+    h = .22 * f3 + .16 * f2 + .10 * crumb
+    col = np.stack([.10 + .10 * f2 + .06 * crumb, .070 + .070 * f2 + .04 * crumb, .045 + .035 * f2 + .02 * crumb], -1)
+    green = sm(.52, .70, f3 * .7 + f2 * .3)[..., None]
+    col = col * (1 - green) + green * np.stack([.12 + .16 * f1, .17 + .20 * f1, .05 + .04 * f1], -1)
+    h = h + .10 * green[..., 0] * f1
+    rough = .95 + 0 * h
+    tones = np.array([[.38, .22, .10], [.48, .33, .14], [.27, .15, .08], [.55, .42, .18], [.33, .30, .13], [.42, .17, .08]])
+    for j, iy, ix, u, v, k in stamp(n, rng, 330, (.055, .13)):
+        w = .30 * np.sin(np.pi * v ** .85) ** .9
+        inside = abs(u) < w
+        iy, ix, u, v, w = iy[inside], ix[inside], u[inside], v[inside], w[inside]
+        rib = gauss_(u / .02) + .5 * gauss_(((v * 9 - abs(u) * 7) % 1 - .5) / .12)
+        curl = (abs(u) / np.maximum(w, .01)) ** 2
+        lay = .34 + .42 * j / 330 + .10 * curl + .05 * rib
+        top = lay > h[iy, ix]
+        iy, ix, rib, curl, lay = iy[top], ix[top], rib[top], curl[top], lay[top]
+        h[iy, ix] = lay
+        c = tones[int(k * 5.99)] * (.55 + .45 * rng.random())
+        col[iy, ix] = c * (.72 + .28 * f1[iy, ix] + .30 * rib - .25 * curl)[:, None]
+        rough[iy, ix] = .62 + .25 * f2[iy, ix]
+    for _ in range(26):  # twigs
+        t = np.linspace(0, 1, 260)
+        p, a, L = rng.random(2), rng.uniform(0, 6.28), rng.uniform(.10, .30)
+        b = .03 * np.sin(t * 4 + a) * L * 3
+        for o in np.linspace(-1, 1, 7):
+            X = ((p[0] + np.cos(a) * L * t - np.sin(a) * (b + o * .0035)) * n).astype(int) % n
+            Y = ((p[1] + np.sin(a) * L * t + np.cos(a) * (b + o * .0035)) * n).astype(int) % n
+            h[Y, X] = .80 + .14 * np.sqrt(1 - .95 * o * o)
+            col[Y, X] = np.array([.22, .15, .10]) * (.6 + .5 * (1 - abs(o)))
+    return np.clip(h, 0, 1), np.clip(h, 0, 1), rough, ("#241a10", "#7a6038"), .05, {"color": np.clip(col, 0, 1)}
+
+
+def sprig(n, rng, f1, f2, f3):
+    """A leafy branch end on one card, for tree crowns."""
+    h, tone, a, brown = np.zeros((n, n)), np.zeros((n, n)), np.zeros((n, n)), np.zeros((n, n))
+    rough = .5 + .2 * f2
+    y, x = np.mgrid[0:n, 0:n] / n
+    for bend, x0, y0, y1 in ((.05, .5, 0, .80), (.30, .52, .22, .72), (-.32, .48, .15, .66)):
+        t = np.clip((y - y0) / (y1 - y0), 0, 1)
+        on = (abs(x - (x0 + bend * t ** 1.3)) < .0065 * (1.3 - t)) & (y > y0) & (y < y1)
+        a[on], tone[on], h[on], brown[on] = 1, .3, .3, .9
+    spots = []
+    for bend, x0, y0, y1, m in ((.30, .52, .22, .72, 11), (-.32, .48, .15, .66, 11), (.05, .5, 0, .80, 13)):
+        for j in range(m):
+            t = (j + .8) / m
+            sg = 1 if j % 2 else -1
+            cx, cy = x0 + bend * t ** 1.3, y0 + (y1 - y0) * t
+            ang = -np.arctan2(bend, y1 - y0) - sg * (1.05 - .75 * t) + rng.normal(0, .16)
+            L = .25 * (1 - .35 * t) * rng.uniform(.8, 1.1)
+            spots.append((cx - np.sin(ang) * L * .5, cy + np.cos(ang) * L * .5, ang, L))
+    for j, iy, ix, u, v, k in stamp(n, rng, len(spots), None, False, lambda j: spots[j]):
+        w = .24 * np.sin(np.pi * v ** .75) ** .95
+        ok = abs(u) < w
+        iy, ix, u, v = iy[ok], ix[ok], u[ok], v[ok]
+        rib = gauss_(u / .022)
+        side = gauss_(((v * 9 - abs(u) * 7.5) % 1 - .5) / .11)
+        a[iy, ix], brown[iy, ix] = 1, .5 * (k > .93)
+        h[iy, ix] = np.clip(.25 + .55 * j / len(spots) + .18 * (1 - rib) - .06 * side, 0, 1)
+        tone[iy, ix] = np.clip(.10 + .45 * k + .30 * rib + .16 * side + .15 * f1[iy, ix], 0, 1)
+    return h, tone, rough, ("#12321a", "#7fa33f"), .03, {"alpha": a, "brown": brown}
 
 
 def make(kind: str, n: int, rng):
@@ -117,12 +254,46 @@ def make(kind: str, n: int, rng):
         tone = rng.random(4)[np.floor(x * 4).astype(int) % 4]
         h = e * (.72 + .16 * ring + .12 * g)
         return h, e * (.15 + .4 * ring * g + .25 * tone + .2 * g), .62 + .2 * (1 - ring), ("#3f2514", "#a5713f"), .012
-    if kind == "bark":
-        w = (f3 - .5) * .35
-        rd = abs(np.sin((x * 7 + w * 2 + .35 * np.sin(y * tau * 2 + f3 * 5)) * np.pi)) ** .7
-        cr = sm(.2, .5, fft_noise(n, 1.5, rng, (4.0, 1.0)))
-        h = np.clip(rd * (.55 + .45 * cr) * (.8 + .2 * f1), 0, 1)
-        return h, .1 + .75 * h * (.6 + .4 * f2), .93 - .1 * h, ("#22160f", "#7d6046"), .09
+    if kind == "bark":  # long plates that split as the tree grows, with fibres and small cross cracks
+        d1, d2, i = cells(n, 8, rng, .95, .26)
+        e1, e2, _ = cells(n, 16, rng, .95, .5)
+        fib = fft_noise(n, 1.15, rng, (1.0, 7.0))
+        gap = sm(.015, .26, d2 - d1 + (f2 - .5) * .22)
+        small = sm(.0, .12, e2 - e1 + (f1 - .5) * .15)
+        h = np.clip(gap * (.52 + .18 * i + .16 * small + .22 * fib), 0, 1)
+        return h, np.clip(.04 + gap * (.18 + .30 * i + .34 * fib * small + .18 * f2), 0, 1), .95 - .12 * h, ("#1c130d", "#86694d"), .085
+    if kind == "moss":
+        d1, _, i = cells(n, 34, rng, 1.0)
+        e1, _, k = cells(n, 80, rng, 1.0)
+        tuft, fine = np.clip(1 - d1 / .85, 0, 1) ** .7, np.clip(1 - e1 / .85, 0, 1)
+        h = .45 * f3 + .35 * tuft * (.6 + .4 * i) + .20 * fine
+        return h, np.clip(.05 + .35 * tuft * i + .35 * fine * k + .35 * f3 - .1, 0, 1), .96 + 0 * x, ("#16240c", "#7f9a35"), .05
+    if kind == "mud":  # a trodden path: pressed earth, pebbles, wet hollows
+        d1, d2, i = cells(n, 11, rng, 1.0)
+        d1 = d1 * (1 + (f2 - .5) * .9) + (f1 - .5) * .06
+        peb = np.clip(1 - (d1 / (.08 + .24 * i ** 2)) ** 2, 0, 1) ** .5 * (i > .52)
+        g1, _, j = cells(n, 30, rng, 1.0)
+        grit = np.clip(1 - (g1 / .34) ** 2, 0, 1) * (j > .6)
+        base = .55 * f3 + .28 * f2 + .10 * f1
+        h = np.clip(np.maximum(base, peb * (.50 + .4 * i) + base * .35) + .08 * grit, 0, 1)
+        wet = sm(.40, .26, base) * (peb < .15)
+        tone = np.clip(.16 + .42 * f2 * f1 + .30 * f3 + .55 * peb * i * (.6 + .4 * f1) + .18 * grit - .22 * wet, 0, 1)
+        return np.where(wet > .5, np.maximum(h, .27), h), tone, np.clip(.93 - .10 * peb - .72 * wet, .1, 1), ("#1d130b", "#8f7452"), .045
+    if kind == "forest_floor":
+        return litter(n, rng, f1, f2, f3)
+    if kind == "vine":  # u runs round the stem, v along it
+        cord = .5 + .5 * np.sin((x * 5 + y * 1.0) * tau + (f3 - .5) * 2.4)
+        fib = fft_noise(n, 1.1, rng, (1.0, 9.0))
+        ring = gauss_(((y * 3) % 1 - .5) / .055)
+        h = np.clip(.18 + .50 * cord ** .7 * (.7 + .3 * fib) + .18 * fib + .28 * ring * (.6 + .4 * f1), 0, 1)
+        warts = np.clip(1 - cells(n, 22, rng)[0] / .30, 0, 1)
+        return np.clip(h + .12 * warts, 0, 1), np.clip(.08 + .45 * h * fib + .25 * f3 + .25 * ring + .12 * warts, 0, 1), .80 - .22 * h, ("#1f2a10", "#7f8f45"), .10
+    if kind in ("leaf", "heart_leaf"):
+        return leaf_(x - .5, y, f1, f2, f3, kind == "heart_leaf", rng)
+    if kind == "fern":
+        return frond(x - .5, y, f1, f2, f3)
+    if kind == "foliage":
+        return sprig(n, rng, f1, f2, f3)
     if kind == "stone":
         d1, d2, i = cells(n, 5, rng)
         cr = sm(0, .035, d2 - d1 + (f2 - .5) * .1)
@@ -189,7 +360,9 @@ def ao_of(h, relief):
 @tool("materials")
 def texture_maps(kind: Kind, name: str | None = None, size: int = 1024, colors: list[str] | None = None, seed: int = 0,
                  folder: str | None = None, height_map: str | None = None, relief: float | None = None) -> dict:
-    """Generate a seamless set of physically based maps as PNGs: color, normal, height (displacement), roughness and ao. Apply them with material_maps.
+    """Generate a set of physically based maps as PNGs: color, normal, height (displacement), roughness and ao. Apply them with material_maps.
+
+    Most kinds tile without a seam. leaf, heart_leaf, fern and foliage are single cut-out pictures with an alpha map, for cards.
 
     colors: [dark, light]; default suits the material
     height_map: build the normal and ao maps from your own greyscale image instead of a generated height
@@ -197,7 +370,17 @@ def texture_maps(kind: Kind, name: str | None = None, size: int = 1024, colors: 
     """
     if not 64 <= size <= 4096:
         raise ToolError("size must be 64-4096")
-    h, tone, rough, cols, rel = make(kind, size, np.random.default_rng(seed))
+    from ..core.paths import user_dir
+
+    key_ = hashlib.sha1(repr((kind, size, seed, colors, relief, MAKER)).encode()).hexdigest()[:8]
+    d = Path(folder).expanduser().resolve() if folder else user_dir("textures")
+    base = str(d / (name or f"{kind}_{seed}_{size}_{key_}"))
+    keys = ("color", "normal", "height", "roughness", "ao", *(("alpha",) if kind in CUTOUTS else ()))
+    note = Path(f"{base}.json")
+    if not height_map and not name and note.exists() and all(Path(f"{base}_{k}.png").exists() for k in keys):  # made before
+        return {"maps": {k: f"{base}_{k}.png" for k in keys}, **json.loads(note.read_text())}
+    h, tone, rough, cols, rel, *extra = make(kind, size, np.random.default_rng(seed))
+    extra = extra[0] if extra else {}
     if height_map:
         img = bpy.data.images.load(existing(height_map))
         img.colorspace_settings.name = "Non-Color"
@@ -209,21 +392,26 @@ def texture_maps(kind: Kind, name: str | None = None, size: int = 1024, colors: 
     rel = relief or rel
     a, b = (np.array(rgba(c, linear=False)[:3]) for c in (colors or cols))
     ao = ao_of(h, rel)
-    from ..core.paths import user_dir
-
-    d = Path(folder).expanduser().resolve() if folder else user_dir("textures")
     d.mkdir(parents=True, exist_ok=True)
-    base = str(d / (name or f"{kind}_{seed}_{size}"))
-    col = a + (b - a) * np.clip(tone, 0, 1)[..., None]
+    col = extra.get("color", a + (b - a) * np.clip(tone, 0, 1)[..., None])
+    if "brown" in extra:
+        k = extra["brown"][..., None]
+        col = col * (1 - k) + k * np.array([.40, .27, .11]) * (.6 + .5 * tone[..., None])
     out = {"color": write_png(f"{base}_color.png", col * (.55 + .45 * ao[..., None]), srgb=True), "normal": write_png(f"{base}_normal.png", normal_of(h, rel)),
            "height": write_png(f"{base}_height.png", np.clip(h, 0, 1), deep=True), "roughness": write_png(f"{base}_roughness.png", np.clip(rough, 0, 1)), "ao": write_png(f"{base}_ao.png", ao)}
-    return {"maps": out, "relief": rel, "seamless": True}
+    if "alpha" in extra:
+        out["alpha"] = write_png(f"{base}_alpha.png", extra["alpha"])
+    facts = {"relief": rel, "seamless": kind not in CUTOUTS}
+    if not name:
+        note.write_text(json.dumps(facts))
+    return {"maps": out, **facts}
 
 
 @tool("materials")
 def material_maps(material: str, maps: dict | None = None, kind: Kind | None = None, objects: list[str] | None = None, tile: float = 1,
                   normal_strength: float = 1, displacement: float = 0, projection: Literal["uv", "box"] = "box",
-                  colors: list[str] | None = None, subdivide: int = 0, normal_format: Literal["OpenGL", "DirectX"] = "OpenGL") -> dict:
+                  colors: list[str] | None = None, subdivide: int = 0, translucent: float = 0, vary: float = 0, solid_shadows: bool = False,
+                  normal_format: Literal["OpenGL", "DirectX"] = "OpenGL") -> dict:
     """Build a full PBR material from texture maps: color, normal, displacement, roughness, metallic, ao. Works in EEVEE and Cycles.
 
     maps: {"color":"a.png","normal":"n.png","height":"h.png","roughness":"r.png","metallic":"m.png","ao":"ao.png"}
@@ -232,16 +420,20 @@ def material_maps(material: str, maps: dict | None = None, kind: Kind | None = N
     displacement: real geometric relief in metres (0 = off); needs a dense mesh, see subdivide
     projection: box needs no UVs
     subdivide: add subdivision levels to the objects so displacement has vertices to move
+    translucent: 0-1, light shining through leaves, petals, paper or thin cloth
+    vary: 0-1, every object gets its own shade, for plants and stones that share one material
+    solid_shadows: cut-outs cast the shadow of their mesh and not of their picture. Many times faster in EEVEE: use it for plants whose cards are already cut to the leaf's outline
     normal_format: DirectX flips the green channel
     """
     relief = None
     if kind:
         g = texture_maps(kind, colors=colors)
+        projection = "uv" if kind in CUTOUTS else projection
         maps, relief = {**g["maps"], **(maps or {})}, g["relief"]
     if not maps:
         raise ToolError("Give maps or a kind")
-    if bad := set(maps) - {"color", "normal", "height", "roughness", "metallic", "ao"}:
-        raise ToolError(f"Unknown maps: {', '.join(bad)}. Use color, normal, height, roughness, metallic, ao")
+    if bad := set(maps) - {"color", "normal", "height", "roughness", "metallic", "ao", "alpha"}:
+        raise ToolError(f"Unknown maps: {', '.join(bad)}. Use color, normal, height, roughness, metallic, ao, alpha")
     mat = ensure(material, {})
     nt, b = mat.node_tree, principled(mat)
     for n in [n for n in nt.nodes if n.name.startswith("map ")]:
@@ -273,7 +465,45 @@ def material_maps(material: str, maps: dict | None = None, kind: Kind | None = N
             nt.links.new(src, m.inputs[6])
             nt.links.new(tex["ao"].outputs[0], m.inputs[7])
             src = m.outputs[2]
+        if vary:
+            info, hs, hue, val = node("ShaderNodeObjectInfo", "each"), node("ShaderNodeHueSaturation", "shade"), node("ShaderNodeMapRange", "hue"), node("ShaderNodeMapRange", "value")
+            hue.inputs[3].default_value, hue.inputs[4].default_value = .5 - .045 * vary, .5 + .035 * vary
+            val.inputs[3].default_value, val.inputs[4].default_value = 1 - .45 * vary, 1 + .50 * vary
+            wob = node("ShaderNodeMath", "other", operation="FRACT")
+            mul = node("ShaderNodeMath", "times", operation="MULTIPLY")
+            mul.inputs[1].default_value = 7.13
+            nt.links.new(info.outputs["Random"], hue.inputs[0])
+            nt.links.new(info.outputs["Random"], mul.inputs[0])
+            nt.links.new(mul.outputs[0], wob.inputs[0])
+            nt.links.new(wob.outputs[0], val.inputs[0])
+            nt.links.new(hue.outputs[0], hs.inputs["Hue"])
+            nt.links.new(val.outputs[0], hs.inputs["Value"])
+            nt.links.new(src, hs.inputs["Color"])
+            src = hs.outputs[0]
         nt.links.new(src, b.inputs["Base Color"])
+        if translucent:
+            out_ = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+            tr, mx = node("ShaderNodeBsdfTranslucent", "shine through"), node("ShaderNodeMixShader", "thin")
+            mx.inputs[0].default_value = translucent
+            nt.links.new(src, tr.inputs[0])
+            nt.links.new(b.outputs[0], mx.inputs[1])
+            nt.links.new(tr.outputs[0], mx.inputs[2])
+            nt.links.new(mx.outputs[0], out_.inputs[0])
+    if "alpha" in tex:  # a hard edge: no sorting trouble, and shadows stay cheap
+        cut = node("ShaderNodeMath", "cut", operation="GREATER_THAN")
+        cut.inputs[1].default_value = .5
+        nt.links.new(tex["alpha"].outputs[0], cut.inputs[0])
+        nt.links.new(cut.outputs[0], b.inputs["Alpha"])
+        if translucent:
+            hole, mh = node("ShaderNodeBsdfTransparent", "hole"), node("ShaderNodeMixShader", "outline")
+            nt.links.new(cut.outputs[0], mh.inputs[0])
+            nt.links.new(hole.outputs[0], mh.inputs[1])
+            nt.links.new(mx.outputs[0], mh.inputs[2])
+            nt.links.new(mh.outputs[0], out_.inputs[0])
+            nt.links.remove(b.inputs["Alpha"].links[0])
+            b.inputs["Alpha"].default_value = 1
+        mat.surface_render_method = "DITHERED"
+        mat.use_transparent_shadow = not solid_shadows
     for k, s in (("roughness", "Roughness"), ("metallic", "Metallic")):
         if k in tex:
             nt.links.new(tex[k].outputs[0], b.inputs[s])
@@ -317,6 +547,109 @@ def material_maps(material: str, maps: dict | None = None, kind: Kind | None = N
             m = x.modifiers.get("Displacement detail") or x.modifiers.new("Displacement detail", "SUBSURF")
             m.subdivision_type, m.levels, m.render_levels = "SIMPLE", subdivide, subdivide
     return {"material": mat.name, "maps": sorted(tex), "displacement": displacement, "assigned": objects or []}
+
+
+@tool("materials")
+def material_layer(material: str, kind: Kind | None = None, maps: dict | None = None, where: Literal["up", "paint", "noise", "all"] = "up",
+                   amount: float = .5, softness: float = .2, tile: float = 1, colors: list[str] | None = None, relief: float = 1, channel: int = 0) -> dict:
+    """Lay a second texture set over a material: moss on stones and trunks, mud on a path, snow on roofs, dust, rust. Its colour, roughness and relief all blend in.
+
+    where: up (surfaces that face the sky), paint (a colour attribute called "tint"), noise (natural patches), all
+    amount: 0-1, how much is covered
+    softness: width of the blend
+    channel: which channel of the paint to use: 0 red, 1 green, 2 blue
+    """
+    mat = bpy.data.materials.get(material)
+    if not mat:
+        raise ToolError(f"No material '{material}'")
+    if kind:
+        g = texture_maps(kind, colors=colors)
+        maps = {**g["maps"], **(maps or {})}
+        deep = g["relief"]
+    elif not maps:
+        raise ToolError("Give maps or a kind")
+    else:
+        deep = .04
+    nt, b = mat.node_tree, principled(mat)
+    k = sum(n.name.startswith("layer ") and n.name.endswith(" mask") for n in nt.nodes)
+
+    def node(t, name, **props):
+        n = nt.nodes.new(t)
+        n.name = f"layer {k} {name}"
+        for a_, v in props.items():
+            setattr(n, a_, v)
+        return n
+
+    def math_(name, op, x, y):
+        n = node("ShaderNodeMath", name, operation=op)
+        for i, v in zip(n.inputs, (x, y)):
+            if isinstance(v, (int, float)):
+                i.default_value = v
+            else:
+                nt.links.new(v, i)
+        return n.outputs[0]
+
+    co, mp = node("ShaderNodeTexCoord", "coords"), node("ShaderNodeMapping", "tiling")
+    nt.links.new(co.outputs["Object"], mp.inputs[0])
+    mp.inputs["Scale"].default_value = (1 / tile,) * 3
+    tex = {}
+    for key_ in ("color", "height", "roughness"):
+        if key_ in maps:
+            t = tex[key_] = node("ShaderNodeTexImage", key_, projection="BOX", projection_blend=.25)
+            t.image = bpy.data.images.load(existing(maps[key_]), check_existing=True)
+            t.image.colorspace_settings.name = "sRGB" if key_ == "color" else "Non-Color"
+            nt.links.new(mp.outputs[0], t.inputs[0])
+    # the mask, broken up by noise and by the layer's own height so its edge looks grown and not cut
+    big = node("ShaderNodeTexNoise", "patches")
+    big.inputs["Scale"].default_value, big.inputs["Detail"].default_value = 2.2 / tile, 4
+    nt.links.new(co.outputs["Object"], big.inputs[0])
+    if where == "up":
+        geo, sep = node("ShaderNodeNewGeometry", "facing"), node("ShaderNodeSeparateXYZ", "axis")
+        nt.links.new(geo.outputs["Normal"], sep.inputs[0])
+        base = math_("half", "MULTIPLY_ADD", sep.outputs[2], .5)
+        nt.nodes[f"layer {k} half"].inputs[2].default_value = .5
+    elif where == "paint":
+        at, sep = node("ShaderNodeVertexColor", "paint", layer_name="tint"), node("ShaderNodeSeparateColor", "channels")
+        nt.links.new(at.outputs[0], sep.inputs[0])
+        base = sep.outputs[channel]
+    else:
+        base = big.outputs[0]
+    v = math_("ragged", "ADD", base, math_("rag", "MULTIPLY", math_("centre", "SUBTRACT", big.outputs[0], .5), .9 if where != "noise" else 0))
+    if "height" in tex:
+        v = math_("grown", "ADD", v, math_("by height", "MULTIPLY", math_("mid", "SUBTRACT", tex["height"].outputs[0], .5), .35))
+    mask = node("ShaderNodeMapRange", "mask", interpolation_type="SMOOTHSTEP")
+    nt.links.new(v, mask.inputs[0])
+    mid = 1 - amount if where != "noise" else .75 - .5 * amount
+    mask.inputs[1].default_value, mask.inputs[2].default_value = mid - softness / 2, mid + softness / 2
+    f = mask.outputs[0]
+    if where == "all":
+        nt.links.remove(mask.inputs[0].links[0])
+        mask.inputs[0].default_value, f = 9, mask.outputs[0]
+
+    def blend(name, socket, new, kind_):
+        m = node("ShaderNodeMix", name, data_type=kind_)
+        i = {"RGBA": (6, 7, 2), "FLOAT": (2, 3, 0), "VECTOR": (4, 5, 1)}[kind_]
+        nt.links.new(f, m.inputs[0])
+        if socket.links:
+            nt.links.new(socket.links[0].from_socket, m.inputs[i[0]])
+        elif kind_ == "VECTOR":
+            geo = node("ShaderNodeNewGeometry", "plain")
+            nt.links.new(geo.outputs["Normal"], m.inputs[i[0]])
+        else:
+            m.inputs[i[0]].default_value = socket.default_value
+        nt.links.new(new, m.inputs[i[1]])
+        nt.links.new(m.outputs[i[2]], socket)
+
+    if "color" in tex:
+        blend("color mix", b.inputs["Base Color"], tex["color"].outputs[0], "RGBA")
+    if "roughness" in tex:
+        blend("rough mix", b.inputs["Roughness"], tex["roughness"].outputs[0], "FLOAT")
+    if "height" in tex and relief:
+        n = node("ShaderNodeBump", "relief")
+        n.inputs["Strength"].default_value, n.inputs["Distance"].default_value = min(1, relief), deep * tile * max(1, relief)
+        nt.links.new(tex["height"].outputs[0], n.inputs["Height"])
+        blend("relief mix", b.inputs["Normal"], n.outputs[0], "VECTOR")
+    return {"material": mat.name, "layer": k, "where": where, "maps": sorted(tex)}
 
 
 @tool("materials")

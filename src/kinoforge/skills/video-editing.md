@@ -12,6 +12,6 @@ description: Cutting, pacing, sound, titles and delivery on the timeline
 6. Titles: `video_add_text`. Captions: `subtitles_import` with SRT text, style caption for vertical.
 7. Grade: match shots first with `video_grade`, then a `grade_*` preset, then `video_adjustment` for grain or vignette over all.
 8. Green screen: clip on a channel above the background, `video_effect` chroma_key with the sampled colour; raise amount if edges are green.
-9. Review with `contact_sheet` source "edit", then `render_video` quality draft, then good.
+9. Review with `contact_sheet` source "edit", then `render_video` quality preview (fastest, right timing and sound), then good.
 
 Trimming only the picture keeps its audio; the sound strip is called "<clip> audio".

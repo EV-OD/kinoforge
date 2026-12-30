@@ -4,6 +4,7 @@
     kinoforge run examples/heart_of_the_jungle/film.py                # build, cut and render
     kinoforge run examples/heart_of_the_jungle/film.py draft          # half size and rough, to judge timing and sound
     kinoforge run examples/heart_of_the_jungle/film.py draft remix    # new sound on the picture already rendered
+    kinoforge run examples/heart_of_the_jungle/film.py rough          # a fast look at the whole film
     kinoforge run examples/heart_of_the_jungle/film.py stills hello 900   # just look at some frames
 """
 
@@ -85,13 +86,12 @@ STONES = [(0.05, .05), (-.12, -1.05), (.10, -2.15), (-.05, -3.25)]
 r3 = np.random.default_rng(8)
 stones = []
 for i, (x, y) in enumerate(STONES):
-    b = J.boulder(r3, .52, 44, 30, .95)
+    b = J.boulder(r3, .52, 64, 44, .95)
     b.v[:, 2] = np.minimum(b.v[:, 2], .10 + .012 * np.sin(b.v[:, 0] * 14) * np.sin(b.v[:, 1] * 12)) - .10
     low = np.clip(-b.v[:, 2] / .5, 0, 1)
     b.v[:, :2] *= (1 - .45 * low ** 1.4)[:, None]
     b.v[:, 2] *= 1.5
     o = build_mesh(f"Stone {i}", b, [kit.rock])
-    o.data.polygons.foreach_set("use_smooth", [False] * len(o.data.polygons))
     o.location = O(3, x, y, -.02)
     stones.append(o)
     ring = build_mesh(f"Stone light {i}", tube([(math.cos(a) * .40, math.sin(a) * .40, -.30) for a in np.linspace(0, math.tau, 40)], .012, n=6), [kit.glow("Stone light", "#6fe6ff", 5)], o)
@@ -115,7 +115,7 @@ extra[4].append(MOUTH)
 # 5: the heart
 AY = -4.0
 r5 = np.random.default_rng(21)
-tree = build_mesh("Heart tree", J.trunk(r5, 2.3, 24, 7), [kit.bark])
+tree = build_mesh("Heart tree", J.trunk(r5, 2.3, 24, 7, 220, 130), [kit.bark])
 tree.location = O(5, 0, AY - 5.2, -.2)
 ps = []
 for i in range(9):  # roots that rise and hold the gem like a hand
@@ -366,7 +366,7 @@ K.idle(character="Tara", start=stop, end=stop + sec(20), energy=.5)
 face("happy", H + 1, .35, 1)
 I_ = stop - 6
 shot("breath", 2, H, [(H, (-.30, -3.0, .95), (0, 1.5, .95)), (I_, (-.22, -2.6, .92), (0, 0, .88))], 40, "Tara face", 4)
-vine_m = kit.mat("Creeper", "#3f7a2f", .5, bump=.3, bump_scale=20)
+vine_m = [J.plant_material("Plant vine"), J.plant_material("Plant leaf")]
 curl = [(I_ - 8, 0), (I_ + 40, .52)]
 grab = I_ + 44
 Jt = grab + 4
@@ -377,16 +377,17 @@ for i in range(4):
     sg = 1 if i % 2 else -1
     far = np.array([math.cos(a0), math.sin(a0)]) * 2.6
     pts = []
-    for t in np.linspace(0, 1, 12):  # creeping over the ground
+    for t in np.linspace(0, 1, 30):  # creeping over the ground
         p = far * (1 - t) + np.array([math.cos(a0), math.sin(a0)]) * .16 * t
         pts.append((p[0] + .10 * math.sin(t * 9 + i), p[1] + .10 * math.cos(t * 8 + i), .03 + .02 * math.sin(t * 14)))
     top = (.60, .72, .52, .66)[i]
-    for t in np.linspace(.04, 1, 34):  # round and round her
+    for t in np.linspace(.04, 1, 110):  # round and round her
         z = top * t
-        R = float(np.interp(z, [0, .12, .22, .34, .56, .62, .75], [.15, .16, .235, .235, .125, .135, .150])) + .012
+        R = float(np.interp(z, [0, .12, .22, .34, .56, .62, .75], [.14, .15, .222, .218, .114, .124, .140])) + .010
         b = a0 + sg * t * math.tau * (1.7 + .25 * i)
         pts.append((math.cos(b) * R, -.6 + .6 + math.sin(b) * R, z + .02))
-    v = creeper(f"Creeper {i}", pts, .021, [(1, 0), (I_ - 14 + i * 4, 0), (I_ + 8 + i * 3, .26), (I_ + 44 + i * 3, .62), (grab + 40 + i * 5, 1)], vine_m, tail=.45)
+    v = J.vine(f"Creeper {i}", pts, (.021, .016, .024, .014)[i], vine_m, leaves=(34, 26, 30, 22)[i], cords=3, tail=.45, thorns=26, seed=i, leaf=.115)
+    J.N.grow(v, [(1, 0), (I_ - 14 + i * 4, 0), (I_ + 8 + i * 3, .26), (I_ + 44 + i * 3, .62), (grab + 40 + i * 5, 1)])
     v.location = O(2, 0, -.6)
     vines.append(v)
     extra[2].append(v)
@@ -416,7 +417,7 @@ marks["eyes_shut"] = Lt + 40
 t5 = say("t5", calm + 4, "tender", intensity=.9)
 free0 = t5 - 10
 for i, v in enumerate(vines):
-    curve(v.data, "bevel_factor_end", [(free0 - 1, 1), (free0, 1), (free0 + 60 + i * 6, .30), (free0 + 96, 0)])
+    J.N.grow(v, [(free0 - 1, 1), (free0, 1), (free0 + 60 + i * 6, .30), (free0 + 96, 0)])
 M_ = t5 + sec(2.3)
 shot("still", 2, Lt, [(Lt, (.42, -1.75, .98), (0, -.6, .90)), (M_, (.30, -1.70, .92), (0, -.6, .84))], 50, "Tara face", 2.8)
 face("happy", t5 + 14, .85, 12)
@@ -738,15 +739,19 @@ blink[a - 5: a] = np.linspace(.1, .9, 5)
 blink[calm + 22: calm + 30] = np.linspace(.9, 0, 8)
 face_write(TARA, 1, {f"blink.{s}": blink[1:END + 1] for s in "LR"}, 0)
 
-K.comp_effect(effect="bloom", amount=.5, size=.55)
+K.spring_bones(character="Tara", start=1, end=END)
+
+K.comp_effect(effect="bloom", amount=.62, size=.6)
 K.comp_effect(effect="vignette", amount=.28)
-K.tone_map(transform="AgX", look="Medium High Contrast", exposure=.75, temperature=6500)
+K.tone_map(transform="AgX", look="Medium High Contrast", exposure=.95, temperature=6500)
 S.render.use_motion_blur = False
 S.frame_start, S.frame_end = 1, END
 print(json.dumps(marks))
 print("seconds", round(END / FPS, 1))
 
-if "stills" in sys.argv:
+if "stage" in sys.argv:  # keep the built scene, to look at frames without building it again
+    K.project_save(path=str(OUT / "stage.blend"))
+elif "stills" in sys.argv:
     for x in sys.argv[sys.argv.index("stills") + 1:]:
         n, _, plus = x.partition("+")
         fr = (marks[n] if n in marks else int(n)) + int(plus or 0)

@@ -11,8 +11,8 @@ FONT = "/System/Library/Fonts/Supplemental/Luminari.ttf"
 
 
 def finish(K, S, out: Path, m: dict, fps: int, voices: dict, args: list):
-    draft = "draft" in args
-    tag = "_draft" if draft else ""
+    look = "preview" if "rough" in args else "draft" if "draft" in args else "master"
+    tag = {"preview": "_rough", "draft": "_draft", "master": ""}[look]
     end = m["END"] / fps
     T = {k: v / fps for k, v in m.items() if isinstance(v, (int, float))}
     K.video_setup(width=1280, height=720, fps=fps)
@@ -22,7 +22,7 @@ def finish(K, S, out: Path, m: dict, fps: int, voices: dict, args: list):
         K.video_delete(names=["Film"])
         K.video_import(path=str(picture), start=0, name="Film", audio=False)
     elif "sound" not in args:
-        print(K.video_bake_scene(name="Film", path=str(picture), samples=5 if draft else 20, quality="draft" if draft else "master"))
+        print(K.video_bake_scene(name="Film", path=str(picture), samples={"preview": 3, "draft": 5, "master": 20}[look], quality=look))
     for k in ("n1", "n2", "n3"):
         K.video_add_audio(path=voices[k][0], start=T[k], volume=1.05, name=f"Teller {k}")
     for k in ("g1", "g2"):
@@ -106,7 +106,7 @@ def finish(K, S, out: Path, m: dict, fps: int, voices: dict, args: list):
     r = K.rights_check()
     print({k: v for k, v in r.items() if k != "ok"})
     if "sound" not in args:
-        print(K.render_video(path=str(out / f"heart_of_the_jungle{tag}.mp4"), source="edit", quality="draft" if draft else "good", wait=True))
+        print(K.render_video(path=str(out / f"heart_of_the_jungle{tag}.mp4"), source="edit", quality="good" if look == "master" else "draft", wait=True))
 
 
 def S_edit():

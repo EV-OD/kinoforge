@@ -220,7 +220,14 @@ def main() -> None:
             if not __import__("kinoforge.client", fromlist=["x"]).find_studio():
                 print("No studio is running")
                 return
-            os.kill(json.loads(SESSION_FILE.read_text())["pid"], signal.SIGTERM)
+            pid = json.loads(SESSION_FILE.read_text())["pid"]
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(100):  # the next command must not reach a studio that is closing
+                time.sleep(.1)
+                try:
+                    os.kill(pid, 0)
+                except OSError:
+                    break
             print(f"Stopped. Unsaved work is in {HOME / 'autosave'}")
             return
         out = quiet_stdout()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -13,36 +14,91 @@ from pathlib import Path
 from .registry import ToolError
 
 
+def auto_workers(frames: int) -> int:
+    """Two processes keep a GPU busy while the other prepares its next frame; more only fight over it."""
+    try:
+        gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30
+    except (ValueError, OSError):
+        gb = 8
+    return 2 if frames >= 48 and gb >= 15 and (os.cpu_count() or 1) >= 6 else 1
+
+
 class Job:
     def __init__(self, id_: str, spec: dict, folder: Path) -> None:
         self.id, self.spec, self.folder = id_, spec, folder
-        self.state, self.done, self.error = "running", 0, ""
+        self.state, self.error = "running", ""
         self.total = max(1, (spec["end"] - spec["start"]) // spec.get("step", 1) + 1)
         self.t0, self.t1 = time.time(), 0.0
-        f = folder / f"job-{id_}.json"
-        f.write_text(json.dumps(spec))
+        self.counts: dict[int, int] = {}
+        self.procs: list[subprocess.Popen] = []
+        self.file = folder / f"job-{id_}.json"
+        self.file.write_text(json.dumps(spec))
         self.log = folder / f"job-{id_}.log"
-        self.proc = subprocess.Popen(
-            [sys.executable, "-m", "kinoforge.core.worker", str(f)],
-            stdout=subprocess.PIPE, stderr=open(self.log, "w"), text=True, env=dict(os.environ), bufsize=1,
-        )
-        threading.Thread(target=self._watch, daemon=True).start()
+        self.log.write_text("")
+        threading.Thread(target=self._run, daemon=True).start()
 
-    def _watch(self) -> None:
+    @property
+    def done(self) -> int:
+        return min(self.total, sum(self.counts.values()))
+
+    def _spawn(self, mode: str, count=True) -> tuple[subprocess.Popen, threading.Thread]:
+        p = subprocess.Popen([sys.executable, "-m", "kinoforge.core.worker", str(self.file), mode], stdout=subprocess.PIPE,
+                             stderr=open(self.log, "a"), text=True, env=dict(os.environ), bufsize=1)
+        self.procs.append(p)
+        if self.state == "cancelled":
+            p.terminate()
+        t = threading.Thread(target=self._watch, args=(p, len(self.procs), count), daemon=True)
+        t.start()
+        return p, t
+
+    def _watch(self, p, key: int, count: bool) -> None:
         from .engine import engine
 
-        for line in self.proc.stdout:
+        for line in p.stdout:
             if line.startswith("KF:"):
                 msg = json.loads(line[3:])
-                self.done = msg.get("done", self.done)
+                if count and "done" in msg:
+                    self.counts[key] = msg["done"]
                 self.error = msg.get("error", self.error)
                 engine.touch()
-        code = self.proc.wait()
+
+    def _go(self, mode: str, n=1, count=True) -> int:
+        made = [self._spawn(mode, count) for _ in range(n)]
+        for p, t in made:
+            p.wait()
+            t.join()
+        return max(abs(p.returncode) for p, _ in made)
+
+    def _missing(self) -> list[int]:
+        """Chunks with a frame that was never written."""
+        from .worker import chunks, frame_file
+
+        return [k for k, fr in enumerate(chunks(self.spec)) if any(not frame_file(self.spec, f).exists() for f in fr)]
+
+    def _run(self) -> None:
+        from .engine import engine
+
+        d = self.spec.get("frames")
+        if not d:
+            code = self._go("all")
+        else:
+            Path(d).mkdir(parents=True, exist_ok=True)
+            code = self._go("frames", self.spec.get("workers", 1))
+            if self.state != "cancelled" and (left := self._missing()):  # a worker died: finish its share alone
+                self.error = ""
+                for k in left:
+                    (Path(d) / f"claim-{k}").unlink(missing_ok=True)
+                code = self._go("frames")
+            if self.state != "cancelled" and not self._missing():
+                self.error = ""
+                code = self._go("join", count=False)
         self.t1 = time.time()
         if self.state != "cancelled":
-            self.state = "failed" if code or self.error else "done"
             if code and not self.error:
                 self.error = self.log.read_text()[-800:] or f"renderer exited with {code}"
+            self.state = "failed" if code or self.error else "done"
+        if d:
+            shutil.rmtree(d, ignore_errors=True)
         Path(self.spec["blend"]).unlink(missing_ok=True)
         engine.touch()
 
@@ -59,7 +115,9 @@ class Job:
     def cancel(self) -> None:
         if self.state == "running":
             self.state = "cancelled"
-            self.proc.terminate()
+            for p in self.procs:
+                if p.poll() is None:
+                    p.terminate()
 
 
 class Jobs:

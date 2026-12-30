@@ -13,7 +13,7 @@ from typing import Literal
 
 import bpy
 import numpy as np
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 from ..core import motion as mo
 from ..core import speech as sp
@@ -563,17 +563,112 @@ def walk_to(character: str, to: str | list, start: int = 1, style: Style = "natu
     speed: metres per second; default suits the style and leg length
     ground: mesh object to walk on (hills, stairs, uneven floors)
     stop_short: stop this many metres before the target
-    tweak: fine control, e.g. {"step":0.9,"arm":30,"lean":5,"sway":1.2,"lift":0.15,"rise":55,"width":0.8,"head":0,"elbow":20,"crouch":0.02,"duty":0.62}
+    tweak: fine control, e.g. {"step":0.9,"arm":30,"lean":5,"sway":1.2,"lift":0.15,"rise":55,"width":0.8,"head":0,"elbow":20,"crouch":0.02,"duty":0.62}; "human" 0-1 sets how uneven and relaxed the walk is (1 = a person, 0 = perfectly regular), "give" how much the knees take the weight, "seed" picks another person
     """
     rig = rigged(character)
-    if bad := set(tweak or {}) - {*mo.GAITS["natural"], "hop", "first"}:
-        raise ToolError(f"Unknown gait settings: {', '.join(bad)}. Available: {', '.join([*mo.GAITS['natural'], 'hop', 'first'])}")
+    if bad := set(tweak or {}) - {*mo.GAITS["natural"], "hop", "first", "human", "seed", "give"}:
+        raise ToolError(f"Unknown gait settings: {', '.join(bad)}. Available: {', '.join([*mo.GAITS['natural'], 'hop', 'first', 'human', 'seed', 'give'])}")
     if ground:
         obj(ground, "MESH")
     out = do_walk(rig, to, start, style, speed, ground, stop_short, **(tweak or {}))
     note_range(out["end"])
     update()
     return {"character": character, "style": style, **out}
+
+
+@tool("character")
+def spring_bones(character: str, start: int = 1, end: int | None = None, bones: list[str] | None = None, stiffness: float = 1,
+                 damping: float = 1, wind: float = 0) -> dict:
+    """Let hair tails, scarf ends or any other bones swing and settle from the body's own motion. Call it last, when the performance is finished.
+
+    bones: default: every hair, scarf, tail, ear or cape bone. Chains are followed from the root outwards
+    stiffness: above 1 returns faster, below 1 hangs looser
+    wind: metres per second squared, from the front
+    """
+    arm = obj(character, "ARMATURE")
+    soft = ("hair", "scarf", "tail", "ear", "cape", "cloth")
+    names = bones or [b.name for b in arm.data.bones if b.name.split(".")[0].lower() in soft]
+    if not names:
+        raise ToolError(f"'{character}' has no loose bones. Give their names in bones")
+    if bad := [n for n in names if n not in arm.data.bones]:
+        raise ToolError(f"No bones named {', '.join(bad)} on '{character}'")
+    names.sort(key=lambda n: len(arm.data.bones[n].parent_recursive))
+    s = bpy.context.scene
+    end, now = end or s.frame_end, s.frame_current
+    fps = s.render.fps / s.render.fps_base
+    from .animation import fcurves
+
+    for c in [c for c in fcurves(arm) if '"' in c.data_path and c.data_path.split('"')[1] in names and c.data_path.endswith("rotation_euler")]:
+        for q in [q for q in c.keyframe_points if start <= q.co.x <= end][::-1]:
+            c.keyframe_points.remove(q, fast=True)
+        c.update()
+    for n in names:
+        arm.pose.bones[n].rotation_mode, arm.pose.bones[n].rotation_euler = "XYZ", (0, 0, 0)
+    roots = {n: arm.data.bones[n].parent.name for n in names if arm.data.bones[n].parent}
+    fixed = sorted({p for p in roots.values() if p not in names})
+    frames = list(range(int(start), int(end) + 1))
+    # only the skeleton is needed: evaluating the whole scene for every frame would take minutes
+    hidden = [(o, o.hide_viewport) for o in s.objects if o != arm]
+    track = []
+    try:
+        for o, _ in hidden:
+            o.hide_viewport = True
+        for f in frames:
+            s.frame_set(f)
+            track.append((arm.matrix_world.copy(), {p: arm.pose.bones[p].matrix.copy() for p in fixed}))
+    finally:
+        for o, v in hidden:
+            o.hide_viewport = v
+        s.frame_set(now)
+    data = arm.data.bones
+    local = {n: (data[roots[n]].matrix_local.inverted() if n in roots else Matrix()) @ data[n].matrix_local for n in names}
+    ln = {n: data[n].length for n in names}
+    k0, sub = 70 * stiffness, 4
+    dt = 1 / fps / sub
+    tip, vel, rows, prev_root = {}, {}, {n: [] for n in names}, None
+    for mw, par in track:
+        done_ = {}
+        at = mw.translation
+        cut = prev_root is not None and (at - prev_root).length > .5  # a jump to another place, not a movement
+        prev_root = at.copy()
+        for n in names:
+            up = done_.get(roots.get(n)) or (mw @ par[roots[n]] if n in roots else mw)
+            m = up @ local[n]
+            head, rest = m.translation, m @ Vector((0, ln[n], 0))
+            L_ = (rest - head).length
+            if n not in tip or cut:
+                tip[n], vel[n] = rest.copy(), Vector()
+            depth = names.index(n) if n.split(".")[0] == "scarf" else 0
+            k, c = k0 / (1 + .5 * depth), 7.5 * damping
+            for _ in range(sub):
+                acc = (rest - tip[n]) * k - vel[n] * c + Vector((0, wind, 0))
+                vel[n] += acc * dt
+                tip[n] += vel[n] * dt
+                d = tip[n] - head
+                tip[n] = head + d.normalized() * L_  # hair does not stretch
+            d = tip[n] - head
+            far = (rest - head).angle(d, 0)
+            if far > .95:  # never folds back on itself
+                d = (rest - head).slerp(d, .95 / far)
+                tip[n], vel[n] = head + d.normalized() * L_, vel[n] * .5
+            a = m.to_3x3().inverted() @ d
+            if n.startswith("scarf"):  # it hangs in front of the body, never inside it
+                w = mw.to_3x3().inverted() @ (d - (rest - head))
+                if w.y > 0:
+                    w.y *= .12
+                    d = (rest - head) + mw.to_3x3() @ w
+                    a = m.to_3x3().inverted() @ d
+            q = Vector((0, 1, 0)).rotation_difference(a.normalized())
+            rows[n].append(q)
+            done_[n] = m @ q.to_matrix().to_4x4()
+    for n in names:
+        prev, vals = None, []
+        for q in rows[n]:
+            prev = q.to_euler("XYZ", prev) if prev else q.to_euler("XYZ")
+            vals.append(tuple(prev))
+        write_curves(arm, f'pose.bones["{n}"].rotation_euler', frames, np.array(vals))
+    update()
+    return {"character": character, "bones": names, "frames": [frames[0], frames[-1]]}
 
 
 def body_shift(rig: Rig, start, end, off_fn, lean_fn) -> None:

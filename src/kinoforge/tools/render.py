@@ -9,7 +9,7 @@ from typing import Literal
 import bpy
 
 from ..core.engine import engine
-from ..core.jobs import jobs
+from ..core.jobs import auto_workers, jobs
 from ..core.plugins import plugins
 from ..core.registry import ToolError, tool
 from ..core.util import find, out_path
@@ -133,21 +133,39 @@ def render_still(path: str | None = None, source: str = "scene", frame: int | No
     return {"image": p, "size": size, "frame": fr, "engine": used, "seconds": round(time.time() - t, 2)}
 
 
-QUALITY = {"draft": (.5, "VERYLOW", "REALTIME", 8), "good": (1, "HIGH", "GOOD", None), "master": (1, "PERC_LOSSLESS", "BEST", None)}
+QUALITY = {"preview": (.5, "LOW", "REALTIME", 3), "draft": (.5, "VERYLOW", "REALTIME", 8), "good": (1, "HIGH", "GOOD", None), "master": (1, "PERC_LOSSLESS", "BEST", None)}
+
+
+def quick_look(s):
+    """Cheap light for previews: only the sun and the strongest lamps cast shadows, nothing is ray traced. Returns the undo."""
+    e = s.eevee
+    keep = {k: getattr(e, k) for k in ("use_raytracing", "shadow_ray_count", "shadow_step_count", "shadow_resolution_scale")}
+    e.use_raytracing, e.shadow_ray_count, e.shadow_step_count, e.shadow_resolution_scale = False, 1, 1, .5
+    lamps = {o.data: o.data.use_shadow for o in s.objects if o.type == "LIGHT"}
+    for x in lamps:
+        x.use_shadow = x.type == "SUN" and lamps[x]
+
+    def undo():
+        for k, v in keep.items():
+            setattr(e, k, v)
+        for x, v in lamps.items():
+            x.use_shadow = v
+    return undo
 
 
 @tool("render", mutates=False)
 def render_video(path: str | None = None, source: str = "edit", start: int | None = None, end: int | None = None,
-                 quality: Literal["draft", "good", "master"] = "good", engine_name: Literal["eevee", "cycles", "workbench"] | None = None,
+                 quality: Literal["preview", "draft", "good", "master"] = "good", engine_name: Literal["eevee", "cycles", "workbench"] | None = None,
                  samples: int | None = None, codec: Literal["h264", "h265", "av1", "prores", "webm"] | None = None,
-                 wait: bool = False) -> dict:
+                 workers: int | None = None, wait: bool = False) -> dict:
     """Render a video or image sequence in the background. Poll render_status with the returned id.
 
     path: .mp4 .mov (ProRes) .mkv .webm, or a pattern like frames/shot_####.png / .exr. Leave it out for a preview kept in the cache
     source: "edit" (video timeline), "scene" (current) or a scene name
     start: first frame
     end: last frame
-    quality: draft is half size for quick review
+    quality: preview is the fastest look at a film (half size, every second frame, simple light, right timing and sound); draft is half size with every frame
+    workers: processes sharing the work; default suits the computer. Any crash is finished by another process
     wait: block until finished
     """
     s, seq = video_scene(source)
@@ -188,15 +206,27 @@ def render_video(path: str | None = None, source: str = "edit", start: int | Non
                 setattr(r, f"resolution_{d}", v + v % 2)
         else:
             still_format(s, p)
+        light = {}
+        if quality == "preview":  # shadows of every plant, for every light, are most of the cost
+            for x, *_ in keep:
+                light[x] = quick_look(x)
         bpy.ops.wm.save_as_mainfile(filepath=blend, copy=True, compress=False, relative_remap=False)
+        for undo in light.values():
+            undo()
         used = r.engine
+    live = (not seq or bool(shots)) and ext in FORMATS
+    step = 2 if quality == "preview" and live else 1
+    n = workers or (auto_workers((b - a) // step + 1) if "CYCLES" not in {x.render.engine for x, *_ in keep} else 1)
+    split = {}
+    if live and (n > 1 or step > 1):
+        split = {"frames": str(engine.cache / f"frames-{time.time_ns()}"), "still": ".png" if quality in ("good", "master") else ".jpg", "workers": max(1, min(n, 8)), "step": step}
     for x, e, es, cs in keep:
         x.render.engine, x.eevee.taa_render_samples, x.cycles.samples = e, es, cs
     for k, v in keep_ff.items():
         if v:  # fresh scenes report unset enums as ""
             setattr(ff, k, v)
     job = jobs.start({"blend": blend, "scene": s.name, "start": a, "end": b, "out": p,
-                      "engine": "sequencer" if seq else engine_name or used}, engine.cache)
+                      "engine": "sequencer" if seq else engine_name or used, **split}, engine.cache)
     if wait:
         while job.state == "running":
             time.sleep(.1)

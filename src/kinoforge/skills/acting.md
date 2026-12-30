@@ -20,6 +20,7 @@ Order matters: each tool keys over what is there. Walk or idle first, gestures n
 - Set the emotion before the line starts, and let it fade after.
 - Keep `intensity` near 0.8 in close-ups and 1.2 in wide shots.
 - Walking on hills or stairs: pass the mesh as `ground`.
-- Vary styles: natural, happy, sad, tired, sneaky, confident, old, run. `tweak` changes step, arm swing, lean, sway.
+- Vary styles: natural, happy, sad, tired, sneaky, confident, old, run. `tweak` changes step, arm swing, lean, sway. Walks are uneven like a person's; `tweak` {"human":0} gives a machine, and `seed` another person.
+- Last of all, `spring_bones` lets hair and scarf ends lag, swing and settle.
 
 Surfaces: `material_maps` with a `kind` gives sets, props and costumes real normal and displacement detail. Finish with `tone_map`.
