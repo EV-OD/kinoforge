@@ -78,6 +78,17 @@ def pick(o: list, d: list) -> str | None:
     return None
 
 
+LOCKED = b"""KinoForge is running, but this browser has not been let in yet.
+
+The address alone is not enough: the editor opens only through its private link, so other websites cannot control it.
+In a terminal, run this in the KinoForge folder:
+
+    uv run kinoforge app --browser
+
+It opens the editor here. After that, the plain address works in this browser too, until KinoForge restarts.
+"""
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server: Server
@@ -126,11 +137,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"error": "Forbidden host"}, 403)
         if u.path == "/" and "token" in q:
             if not hmac.compare_digest(q["token"].encode(), self.server.token.encode()):
-                return self.send(b"Wrong or expired link. Run: kinoforge app", 403, "text/plain")
+                return self.send(b"This link is from an earlier start of KinoForge.\n\n" + LOCKED, 403, "text/plain; charset=utf-8")
             return self.send(b"", 303, "text/plain", {
                 "Location": "/", "Set-Cookie": f"kf{self.server.port}={self.server.token}; HttpOnly; SameSite=Strict; Path=/"})
         if not self.authed():
-            return self.send(b"Open the editor with: kinoforge app", 401, "text/plain")
+            return self.send(LOCKED, 401, "text/plain; charset=utf-8")
         self.guard(lambda: self.route_get(u.path, q))
 
     def do_POST(self) -> None:
