@@ -298,3 +298,48 @@ def test_eye_never_shows_through_the_lids(kf, other):
         seen.append(total)
     assert not bad, bad
     assert seen[-1] == 0 and seen == sorted(seen, reverse=True) and seen[0] > 60
+
+
+@pytest.mark.parametrize("style", ["short", "bob", "long", "bun", "pigtails", "curly"])
+def test_hair_grows_from_the_skin(style):
+    """Every hair on the head starts at the skin, inside the hairline, and never runs through the skull."""
+    import numpy as np
+
+    from kinoforge.core import figure, groom
+
+    head = figure.Head()
+    skull = groom.Skull(head)
+    g = groom.hair(head, style, np.random.default_rng(1))
+    for s in (s for s in g.strands if not s.group):
+        assert np.isfinite(s.pts).all()
+        off = np.linalg.norm(s.pts - groom.CENTRE, axis=-1) - skull(s.pts - groom.CENTRE)
+        if s.pts.shape[1] < 30:  # the wound bun is made of coils
+            assert abs(off[:, 0]).max() < .02
+            assert np.quantile(off, .01) > -.03
+    # no bald crown: hair covers the skin all round the whorl
+    d = groom.unit(np.concatenate([s.pts.reshape(-1, 3) for s in g.strands if not s.group]) - groom.CENTRE)
+    for a in np.linspace(0, 6.28, 12, endpoint=False):
+        q = groom.unit(groom.WHORL + .12 * np.array([np.cos(a), np.sin(a), 0]))
+        assert (d @ q > np.cos(.06)).sum() > 10
+
+
+@pytest.mark.parametrize("style", ["beard", "goatee", "moustache", "stubble"])
+def test_beards_move_with_the_mouth(kf, style):
+    import bpy
+    import numpy as np
+
+    kf.character_stylized(name="B", hair="bald", extras=[style], beard_length=1.2)
+    o, face = bpy.data.objects["B beard"], bpy.data.objects["B face"]
+
+    def points():
+        bpy.context.view_layer.update()
+        me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        v = np.zeros(len(me.vertices) * 3)
+        me.vertices.foreach_get("co", v)
+        return v.reshape(-1, 3)
+
+    rest = points()
+    face.data.shape_keys.key_blocks["smile.L"].value = 1
+    assert np.abs(points() - rest).max() > .002
+    with pytest.raises(Exception, match="Pick one"):
+        kf.character_stylized(name="C", extras=["beard", "goatee"])

@@ -29,7 +29,7 @@ class Part:
         self.f = [tuple(int(i) for i in x) for x in f]
         self.mat = list(mat) if isinstance(mat, (list, tuple, np.ndarray)) else [mat] * len(self.f)
         self.uv = np.zeros((len(self.v), 2)) if uv is None else np.asarray(uv, float)
-        self.tint = np.zeros((len(self.v), 4)) if tint is None else np.asarray(tint, float)
+        self.tint = np.tile([0, 0, 0, 1.0], (len(self.v), 1)) if tint is None else np.asarray(tint, float)
         self.keys = keys or {}
         self.wrap = np.full(len(self.v), wrap)  # where u repeats round a closed shape, so textures cross the seam cleanly
 
@@ -486,7 +486,7 @@ class Head:
             ln = np.interp(u, [0, .5, 1], [.030, .036, .024]) * rng.uniform(.8, 1.15) * (.6 + .4 * thick)
             q = np.linspace(0, 1, 4)
             pts = self.at(s * (x + math.cos(a) * ln * q), z + math.sin(a) * ln * q - .004 * q ** 2) + np.stack([0 * q, -.002 - .006 * np.sin(q * 2.2), 0 * q], -1)
-            t = tube(pts, np.array([.0021, .0021, .0015, .0004]) * (.7 + .3 * thick), n=4, caps=False, mat=3)
+            t = tube(pts, np.array([.0021, .0021, .0015, .0004]) * (.7 + .3 * thick), n=4, caps=False, mat=8)
             k = self.keys(pts[:1], np.ones(1))
             t.keys = {n: np.repeat(k[n] * 1.25, len(t.v), 0) for n in (f"brow_up.{side}", "brow_angry", "brow_sad")}
             parts.append(t)
@@ -548,261 +548,12 @@ class Head:
         return part
 
 
-# ---- hair
-
-def hairline(az):
-    """Lowest elevation the scalp hair reaches at an azimuth (0 = front)."""
-    a = abs(az)
-    return np.interp(a, [0, .55, 1.0, 1.35, 1.75, 2.2, math.pi], [.86, .80, .55, .10, -.12, -.42, -.55])
-
-
-def on_scalp(head: Head, d, off):
-    """Point `off` above the scalp in direction d (from the head's centre)."""
-    d = unit(d)
-    az, el = np.arctan2(d[..., 0], -d[..., 1]), np.arcsin(np.clip(d[..., 2], -1, 1))
-    b = head.base(az, el)
-    return b + unit(b - (0, 0, .5)) * np.asarray(off)[..., None]
-
-
 def resample(p, n):
     """Even points along many polylines at once: (count, any, 3) -> (count, n, 3)."""
     d = np.concatenate([np.zeros((len(p), 1)), np.cumsum(np.linalg.norm(np.diff(p, axis=1), axis=2), 1)], 1)
     d /= np.maximum(d[:, -1:], 1e-9)
     q = np.linspace(0, 1, n)
     return np.stack([np.stack([np.interp(q, d[i], p[i, :, k]) for k in range(3)], -1) for i in range(len(p))])
-
-
-STRAND = 12
-
-
-def fuzz(pts, radii, rng, n, up=(0, 0, 1), flat=.6, frizz=.10):
-    """Single hairs that follow one lock: they fill it, meet towards the tip and never lie quite parallel."""
-    pts = resample(np.asarray(pts, float)[None], STRAND)[0]
-    rad = np.interp(np.linspace(0, 1, STRAND), np.linspace(0, 1, len(radii)), radii)
-    _, s, u = frames(pts, up)
-    a, r = rng.uniform(0, math.tau, n), np.sqrt(rng.uniform(.25, 1.25, n))
-    q = np.linspace(0, 1, STRAND)
-    twist = a[:, None] + rng.normal(0, .5, n)[:, None] * q
-    wob = 1 + frizz * np.sin(q * rng.uniform(3, 9, n)[:, None] + a[:, None]) * q
-    k = r[:, None] * rad * wob
-    out = pts + (np.cos(twist) * k)[..., None] * s + (np.sin(twist) * k * flat)[..., None] * u
-    cut = rng.uniform(.80, 1.0, n)
-    return resample_to(out, cut)
-
-
-def resample_to(p, end):
-    """Shorten each strand to a share of its length."""
-    q = np.linspace(0, 1, p.shape[1])
-    return np.stack([np.stack([np.interp(q * e, q, x[:, k]) for k in range(3)], -1) for x, e in zip(p, end)])
-
-
-def combed(head: Head, tie, sg, rng, vol, n):
-    """Hairs brushed from a centre parting and the hairline to where they are tied."""
-    az = sg * rng.uniform(.0, math.pi, n * 2)
-    el = np.arcsin(rng.uniform(-.55, 1, n * 2))
-    ok = el > hairline(az) - rng.exponential(.012, n * 2)
-    az, el = az[ok][:n], el[ok][:n]
-    a = np.stack([np.sin(az) * np.cos(el), -np.cos(az) * np.cos(el), np.sin(el)], -1)
-    edge = np.clip((el - hairline(az)) / .22, 0, 1)
-    b = np.asarray(tie, float)
-    w = np.arccos(np.clip(a @ b, -1, 1))[:, None]
-    q = np.linspace(0, 1, STRAND)[None]
-    d = (np.sin((1 - q) * w) / np.sin(w))[..., None] * a[:, None] + (np.sin(q * w) / np.sin(w))[..., None] * b
-    d = d + (.030 * np.sin(q * math.pi) * rng.normal(0, 1, len(a))[:, None])[..., None] * np.cross(a, b)[:, None]
-    part = np.clip(abs(a[:, 0]) / .07, .55, 1)
-    lay = rng.uniform(.80, 1.16, len(a))
-    off = vol * lay[:, None] * (np.minimum(edge, part)[:, None] * (1 - q) ** 3 + 1 - (1 - q) ** 3) * (1 - .25 * q) + .004
-    return on_scalp(head, d, off)
-
-
-def hair(head: Head, style: str, rng, length=1.0, volume=1.0, mat=2, strands: list | None = None) -> list[Part]:
-    """Hair as solid locks. Give a list as `strands` to also get single hairs over them: [(points, group)], group "" or L / R for a tied tail."""
-    if style == "bald":
-        return []
-    fine = np.random.default_rng(77)
-    vol = {"short": .052, "bob": .062, "long": .055, "bun": .038, "pigtails": .045, "curly": .05}[style] * volume
-    # cap
-    n, m = 140, 44
-    az = np.linspace(-math.pi, math.pi, n, endpoint=False)
-    low = hairline(az)
-    if style in ("short", "curly"):
-        low = np.maximum(low, np.interp(abs(az), [0, 1.35, 1.75, math.pi], [-9, .12, -.02, -.38]))
-    t = np.linspace(0, 1, m)[:, None]
-    el = low + (math.pi / 2 - .02 - low) * t
-    A = np.broadcast_to(az, el.shape)
-    d = np.stack([np.sin(A) * np.cos(el), -np.cos(A) * np.cos(el), np.sin(el)], -1)
-    ripple = .006 * np.sin(A * 38 + 3 * np.sin(A * 5) + el * 2) * np.cos(el)
-    off = vol * smooth(-.02, .22, t) + ripple - .006 * (t < .01)
-    if strands is not None:
-        off = off * .74
-    parts = [grid(on_scalp(head, d, off), closed=True, caps=True, mat=mat if strands is None else 3)]
-    if style == "curly":
-        for _ in range(int(1000 * length)):
-            a, e = rng.uniform(-math.pi, math.pi), math.asin(rng.uniform(-.35, 1))
-            if e < max(hairline(a) - .03, np.interp(abs(a), [0, 1.3, 1.75, math.pi], [.70, .15, .02, -.40])):
-                continue
-            q = on_scalp(head, np.array([math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e)]),
-                         np.array(vol * rng.uniform(1.0, 2.4)))
-            k = np.linspace(0, math.tau * rng.uniform(1.0, 1.7), 13)
-            ax1, ax2 = unit(rng.normal(size=3)), unit(rng.normal(size=3))
-            r = .034 * rng.uniform(.7, 1.25)
-            pts = q + r * (np.cos(k)[:, None] * ax1 + np.sin(k)[:, None] * ax2) + np.cross(ax1, ax2) * (k[:, None] * .006)
-            if strands is not None:
-                strands.append((fuzz(pts, np.full(13, .023), fine, 14, frizz=.3), ""))
-            parts.append(tube(pts, .021 * np.sin(np.linspace(.35, 2.8, 13)), n=6, mat=mat))
-        return parts
-
-    crown = unit(np.array([.10, .30, 1.0]))
-    part_x = .13  # side parting
-
-    def lock(a0, e0, a1, e1, drop, w, lift=1.0, curl=0.0, seg=15, tip=.18, wave=0.0, bend=0.0):
-        """One clump: along the scalp from (a0, e0) to (a1, e1), then hanging `drop` below that."""
-        s = np.linspace(0, 1, seg)
-        ns = max(4, int(seg * (1 if drop <= 0 else .55)))
-        k = np.linspace(0, 1, ns)
-        A, E = a0 + (a1 - a0) * k ** 1.15, e0 + (e1 - e0) * k
-        d = np.stack([np.sin(A) * np.cos(E), -np.cos(A) * np.cos(E), np.sin(E)], -1)
-        o = vol * lift * (.55 + .75 * np.sin(np.clip(k * 1.1, 0, 1) * math.pi * .62))
-        pts = on_scalp(head, d, o)
-        if drop > 0:
-            h = np.linspace(0, 1, seg - ns + 1)[1:, None]
-            out = unit(pts[-1] * (1, 1, 0))
-            p = pts[-1] + h * np.array([0, 0, -drop]) + out * (.020 * np.sin(h * math.pi) - bend * h ** 2)
-            pts = np.vstack([pts, p])
-        if wave:
-            sidev = np.cross(unit(pts[-1] * (1, 1, 0)), (0, 0, 1))
-            pts = pts + np.sin(s * 7 + a0 * 3)[:, None] * sidev * wave * s[:, None]
-        if curl:
-            pts = pts + (s[:, None] ** 3) * unit(pts[-1] - (0, 0, .4)) * curl
-        prof = np.interp(s, [0, .18, .6, 1], [.45, 1, .9, tip])
-        up = unit(pts[len(pts) // 2] - (0, 0, .5))
-        if strands is None:
-            parts.append(tube(pts, w * prof, flat=.42, n=8, up=up, mat=mat))
-        else:
-            parts.append(tube(pts, w * prof * .72, flat=.36, n=6, up=up, mat=mat))
-            strands.append((fuzz(pts, w * prof * 1.12, fine, max(8, int(900 * w)), up, .5), ""))
-
-    j = rng.uniform
-    if style == "short":
-        ca, ce = math.atan2(crown[0], -crown[1]), math.asin(crown[2])
-        for i in range(95):
-            a = -math.pi + math.tau * (i + j(-.3, .3)) / 95
-            e_end = hairline(np.array(a)) + j(-.03, .16)
-            for ring in range(2):
-                e1 = e_end + ring * j(.28, .42)
-                lock(a - .25 + j(-.1, .1), min(1.45, e1 + j(.45, .7)), a + j(.05, .25), e1, 0, .042 * j(.8, 1.2),
-                     lift=1.0 + ring * .35, curl=.030 * length * j(.2, 1.4), tip=.10)
-        for i in range(15):  # swept fringe
-            f = i / 14
-            a = -.62 + 1.25 * f
-            lock(part_x * 3 + j(-.1, .1), 1.22 + j(-.06, .06), a, .72 - .14 * math.sin(f * 3) + j(-.05, .05), 0,
-                 .046 * j(.85, 1.15), lift=1.5 + .3 * math.sin(f * 3), curl=.045 * length * j(.4, 1.2), tip=.10)
-        del ca, ce
-        return parts
-    fringe_n = 13
-    tied = style == "pigtails" and strands is not None
-    if tied:  # a soft side-swept fringe, thin enough to see the forehead through
-        for i in range(17):
-            f = i / 16
-            a = -.80 + 1.60 * f
-            lock(part_x * .3 + a * .30, 1.22, a + .10 * np.sign(a) + j(-.04, .04), .60 - .16 * a * a - .05 * math.sin(f * 9) + j(-.03, .03), 0, .040 * j(.7, 1.2), lift=1.05 + j(0, .2), curl=.016 * j(.5, 1.5), tip=.10)
-    elif style in ("bob", "long", "pigtails"):
-        for ring in range(3):
-            for i in range(fringe_n):
-                f = (i + .5 * (ring % 2)) / (fringe_n - 1)
-                a = -.92 + 1.84 * f
-                sweep = -.16 if style == "bob" else .22 * (1 if a > part_x else -1)
-                e = {"bob": .40, "long": .52 + .10 * (1 - min(1, abs(a - part_x) / .5)), "pigtails": .44}[style]
-                lock(part_x + a * .40, 1.30, a + sweep + j(-.05, .05), e - .10 * a * a + ring * .055 + j(-.035, .035), 0,
-                     .058 * j(.75, 1.2), lift=1.10 + ring * .16, curl=.022 * j(.5, 1.5), tip=.22)
-    if style in ("bob", "long"):
-        drop = {"bob": .30, "long": .92}[style] * length
-        for ring in range(3):
-            cnt = 27
-            for i in range(cnt):
-                a = (.78 if style == "bob" else 1.02) + (math.tau - (1.56 if style == "bob" else 2.04)) * (i + .5 * (ring % 2) + j(-.25, .25)) / cnt
-                a = a if a <= math.pi else a - math.tau
-                lock(a * .8, 1.25 - ring * .22, a, .10 - .05 * ring, drop * j(.93, 1.05) * (1 - .07 * ring) + .10 * (abs(a) > 2),
-                     .076 * j(.7, 1.25), lift=(1.15 - ring * .12) * j(.92, 1.12), wave=.016 if style == "bob" else .034,
-                     bend=.055 if style == "bob" else -.02, tip=.35 if style == "bob" else .12, seg=20)
-    if style in ("bun", "pigtails"):
-        ends = [(math.pi, .62)] if style == "bun" else [(2.05, -.10), (-2.05, -.10)]
-        for i in range(54):
-            a = -math.pi + math.tau * i / 54 + j(-.03, .03)
-            e0 = hairline(np.array(a)) + .03
-            ea, ee = min(ends, key=lambda q: abs((a - q[0] + math.pi) % math.tau - math.pi))
-            da = (ea - a + math.pi) % math.tau - math.pi
-            if not tied:
-                lock(a, max(e0, -.45), a + da * .97, ee + j(-.05, .05), 0, .040, lift=.85, tip=.5)
-        for ea, ee in ends:
-            d = np.array([math.sin(ea) * math.cos(ee), -math.cos(ea) * math.cos(ee), math.sin(ee)])
-            q = on_scalp(head, d, np.array(vol * .8))
-            o = unit(q - (0, 0, .5))
-            if style == "bun":
-                c = q + o * .095
-                for i in range(16):
-                    k = np.linspace(0, 2.7, 14)
-                    tw = i / 16 * math.tau
-                    s1 = unit(np.cross(o, (1, 0, 0)))
-                    s2 = np.cross(o, s1)
-                    rr = .115 * np.sin(np.clip(k + .2, 0, math.pi))
-                    ang = tw + k * .9
-                    parts.append(tube(c - o * (.095 * np.cos(k + .2))[:, None] * 1.0 + rr[:, None] *
-                                      (np.cos(ang)[:, None] * s1 + np.sin(ang)[:, None] * s2), .034, flat=.6, n=7, up=o, mat=mat))
-                parts.append(ball(c, (.105,) * 3, mat=mat))
-            else:
-                sgn = 1 if ea > 0 else -1
-                if tied:
-                    strands.append((combed(head, d, sgn, fine, vol, 8500), ""))
-                    for k in (.012, .028, .043):  # a wound band
-                        c = math.tau * np.linspace(0, 1, 25)
-                        s1 = unit(np.cross(o, (0, 0, 1)))
-                        parts.append(tube(q + o * k + .040 * (np.cos(c)[:, None] * s1 + np.sin(c)[:, None] * np.cross(o, s1)), .011, n=8, caps=False, mat=6))
-                else:
-                    parts.append(tube(np.stack([q + o * .01, q + o * .045]), .045, n=14, mat=6))
-                for i in range(15):
-                    a = i / 15 * math.tau
-                    s = np.linspace(0, 1, 18)[:, None]
-                    side = np.array([math.cos(a), math.sin(a), 0]) * .070
-                    belly = np.sin(np.clip(s * 1.05, 0, 1) * math.pi) ** .8
-                    pts = q + o * (.03 + .10 * np.sin(s * 1.9)) + side * belly + np.array([sgn * .03, 0, -.52 * length]) * s ** 1.25
-                    pts = pts + np.sin(s * 6 + a) * .012
-                    rr = .036 * np.interp(s[:, 0], [0, .2, .7, 1], [.7, 1, .9, .15])
-                    t = tube(pts, rr * (.8 if tied else 1), flat=.7, n=7, mat=mat)
-                    t.group = f"hair.{'L' if sgn > 0 else 'R'}"
-                    parts.append(t)
-                    if tied:
-                        strands.append((fuzz(pts + side * s * .25, rr * 1.7, fine, 230, frizz=.35), t.group))
-        for sg in (-1, 1):  # loose strands frame the face
-            for k in range(3 if tied else 1):
-                lock(sg * (.55 + .12 * k), 1.0, sg * (1.02 + .07 * k), .28, .20 - .04 * k, .020 - .004 * k, lift=1.2, wave=.012 + .006 * k, tip=.12, seg=18)
-    return parts
-
-
-def beard(head: Head, rng, length=1.0, mat=2) -> list[Part]:
-    """Full beard with moustache; follows the jaw."""
-    parts = []
-    for _ in range(190):
-        a = rng.uniform(-1.45, 1.45)
-        e = rng.uniform(-1.05, -.42)
-        q = head.surface(np.array(a), np.array(e))
-        if q[2] > .135 and abs(q[0]) < head.p["mouth_width"] * 1.35 or q[2] > .13 + .34 * max(0, abs(q[0]) - .16):
-            continue
-        s = np.linspace(0, 1, 9)[:, None]
-        out = unit((q - (0, 0, .42)) * (1, 1, .3))
-        L = (.10 + .13 * gauss(q[0] / .16)) * length * rng.uniform(.8, 1.15)
-        pts = q - out * .012 + out * .062 * np.sin(s * 1.7) + np.array([-q[0] * .35, 0, -1]) * L * s ** 1.2
-        pt = tube(pts, .030 * np.interp(s[:, 0], [0, .3, 1], [.8, 1, .1]), flat=.5, n=6, mat=mat)
-        pt.keys = {"jaw_open": Head._jaw(np.repeat(q[None], len(pt.v), 0))}
-        parts.append(pt)
-    for sg in (-1, 1):
-        for i in range(7):
-            s = np.linspace(0, 1, 12)[:, None]
-            q = head.at(sg * (.012 + .012 * i), .262 - .004 * i)
-            e = head.at(sg * (.135 + .012 * i), .185 - .012 * i)
-            pts = q * (1 - s) + e * s + np.array([0, -.022, .010]) * np.sin(s * math.pi) + (0, -.012, 0)
-            parts.append(tube(pts, .016 * np.interp(s[:, 0], [0, .4, 1], [.7, 1, .12]), flat=.6, n=6, mat=mat))
-    return parts
 
 
 def smooth_mesh(v, edges, steps=6, k=.5, keep=.52):

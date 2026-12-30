@@ -54,7 +54,7 @@ CAST = {
     "Tara": dict(age="child", hair="pigtails", hair_color="#1d120e", skin="#b97a50", eyes="#5b3a1e", outfit="dress", colors={"top": "#e09422", "accent": "#8a1f30", "shoes": "#5a3422"},
                  extras=["scarf", "belt", "lashes"], face={"cheeks": 1.2, "mouth_width": .10}),
     "Baje": dict(age="elder", build="slim", hair="short", hair_color="#e6e2da", skin="#a86f4a", eyes="#4a3220", outfit="coat", colors={"top": "#5b4636", "accent": "#a8783a", "bottom": "#3a352f", "shoes": "#2a1c14"},
-                 extras=["beard", "glasses"], face={"wrinkles": .9, "nose": 1.25}),
+                 hair_volume=.5, extras=["beard", "glasses"], face={"wrinkles": .9, "nose": 1.25}),
     "Mother": dict(age="adult", build="average", hair="bun", hair_color="#17100d", skin="#b57a52", eyes="#4a2e1a", outfit="dress", colors={"top": "#8c2f4a", "accent": "#d6a24a", "shoes": "#3a2018"}, extras=["lashes"]),
     "Boy": dict(age="child", hair="short", hair_color="#1a110d", skin="#b0744a", eyes="#4a2e1a", outfit="sweater", colors={"top": "#3f7f6a", "bottom": "#3a3f52", "shoes": "#4a2f20"}, height=1.02),
 }

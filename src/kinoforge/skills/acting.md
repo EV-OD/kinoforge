@@ -4,7 +4,7 @@ description: Make characters act: voice to lip sync, stage directions, walking, 
 ---
 # Acting
 
-1. `character_stylized`: pick age, build, hair, outfit, colours. Adjust `face` for a recognisable person (nose, jaw, eye_size, cheeks). Give a cast distinct silhouettes and colours.
+1. `character_stylized`: pick age, build, hair, outfit, colours. Adjust `face` for a recognisable person (nose, jaw, eye_size, cheeks). Give a cast distinct silhouettes and colours. Hair grows from the skin (crown whorl, parting, sideburns); set its length with `hair_length`, body with `hair_volume`. Facial hair is an extra: `beard`, `goatee`, `moustache` or `stubble`, with `beard_length`; it follows the jaw and lips by itself.
 2. `perform` turns plain directions into acting: `walks to the Door, looks at Pip and says "There you are!" while waving`. Name objects, or give (x, y). Steps run in order; `while` runs two together. For exact control pass a list of steps.
 3. Then refine with single tools over the same frames: `speak`, `gesture`, `hand_pose`, `face_set`, `look_at`, `walk_to`, `body_action`, `hold_object`, `idle`.
 4. `contact_sheet`, then a close-up `render_still` on a stressed word.

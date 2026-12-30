@@ -10,6 +10,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 from ..core import figure as fg
+from ..core import groom
 from ..core.figure import Part, ball, gauss, grid, smooth, tube
 from ..core.registry import ToolError, tool
 from ..core.util import color as rgba
@@ -190,7 +191,7 @@ def near(v, segs, power=7):
 
 # ---- materials
 
-def surface_material(name, base, rough=.6, *, kind="cloth", blush=None, lips=None, scale=1.0):
+def surface_material(name, base, rough=.6, *, kind="cloth", blush=None, lips=None, scale=1.0, roots=None):
     from .materials import ensure, principled
 
     mat = bpy.data.materials.get(name)
@@ -239,10 +240,26 @@ def surface_material(name, base, rough=.6, *, kind="cloth", blush=None, lips=Non
             link_(prev, m.inputs[6])
             m.inputs[7].default_value = (*cc, 1)
             prev = m.outputs[2]
+        if roots:  # skin seen between hairs: the tint's alpha says where they grow
+            inv, m = node("ShaderNodeMath"), N.new("ShaderNodeMix")
+            inv.operation, m.data_type = "SUBTRACT", "RGBA"
+            inv.inputs[0].default_value = 1
+            link_(at.outputs["Alpha"], inv.inputs[1])
+            link_(inv.outputs[0], m.inputs[0])
+            link_(prev, m.inputs[6])
+            m.inputs[7].default_value = (*(np.array(rgba(roots)[:3]) * (.42 + .30 * float(np.mean(rgba(roots)[:3]))) + np.array(rgba(base)[:3]) * .05), 1)
+            prev = m.outputs[2]
         link_(prev, b.inputs["Base Color"])
         r = node("ShaderNodeMapRange")
         r.inputs[3].default_value, r.inputs[4].default_value = rough, .30
         link_(sep.outputs[1], r.inputs[0])
+        if roots:  # a scalp is matt
+            dull = node("ShaderNodeMath")
+            dull.operation = "MULTIPLY_ADD"
+            dull.inputs[1].default_value = .45
+            link_(inv.outputs[0], dull.inputs[0])
+            link_(r.outputs[0], dull.inputs[2])
+            r = dull
         link_(r.outputs[0], b.inputs["Roughness"])
         b.inputs["Subsurface Weight"].default_value = .32
         b.inputs["Sheen Weight"].default_value = .10  # the soft edge light of tiny hairs
@@ -310,37 +327,71 @@ def surface_material(name, base, rough=.6, *, kind="cloth", blush=None, lips=Non
     return mat
 
 
-def strand_material(name, base):
-    """Single hairs: each a little different, lighter towards the tip, with a soft moving highlight."""
+def strand_material(name, base, mesh=False):
+    """Single hairs: dark at the root, lighter at the tip, whole locks a little different, with a soft moving highlight.
+    mesh: read shade and position along the hair from the UVs instead of the curve."""
     from .materials import ensure, principled
 
-    mat = ensure(name, {"color": base, "roughness": .34})
+    mat = ensure(name, {"color": base, "roughness": .44})
     nt, b = mat.node_tree, principled(mat)
+    N, link_ = nt.nodes, nt.links.new
     c = np.array(rgba(base)[:3])
-    inf, m1, m2, r = (nt.nodes.new(t) for t in ("ShaderNodeHairInfo", "ShaderNodeMix", "ShaderNodeMix", "ShaderNodeMapRange"))
-    m1.data_type = m2.data_type = "RGBA"
-    m1.inputs[6].default_value, m1.inputs[7].default_value = (*(c * .55), 1), (*np.minimum(1, c * 1.9 + (.010, .005, .002)), 1)
-    m2.inputs[7].default_value = (*np.minimum(1, c * 2.6 + (.020, .010, .005)), 1)
-    r.inputs[1].default_value, r.inputs[4].default_value = .35, .45
-    nt.links.new(inf.outputs["Random"], m1.inputs[0])
-    nt.links.new(inf.outputs["Intercept"], r.inputs[0])
-    nt.links.new(r.outputs[0], m2.inputs[0])
-    nt.links.new(m1.outputs[2], m2.inputs[6])
-    nt.links.new(m2.outputs[2], b.inputs["Base Color"])
-    b.inputs["Specular IOR Level"].default_value = .42
+    warm = c * (1.12, 1.0, .88)
+    if mesh:
+        uv = N.new("ShaderNodeSeparateXYZ")
+        link_(N.new("ShaderNodeTexCoord").outputs["UV"], uv.inputs[0])
+        tone, along = uv.outputs[0], uv.outputs[1]
+    else:
+        at = N.new("ShaderNodeAttribute")
+        at.attribute_name = "tone"
+        tone, along = at.outputs["Fac"], N.new("ShaderNodeHairInfo").outputs["Intercept"]
+    shade_, root = N.new("ShaderNodeMix"), N.new("ShaderNodeMix")
+    shade_.data_type = root.data_type = "RGBA"
+    shade_.inputs[6].default_value = (*(c * .42), 1)
+    shade_.inputs[7].default_value = (*(warm + (1 - warm) * .12 * np.sqrt(c.mean()) + warm * .45 * (1 - c.mean())).clip(0, .92), 1)
+    r = N.new("ShaderNodeMapRange")
+    r.inputs[2].default_value, r.inputs[3].default_value, r.inputs[4].default_value = .45, .50, 1.0
+    link_(tone, shade_.inputs[0])
+    link_(along, r.inputs[0])
+    link_(r.outputs[0], root.inputs[0])
+    root.inputs[6].default_value = (*(c * .22), 1)
+    link_(shade_.outputs[2], root.inputs[7])
+    link_(root.outputs[2], b.inputs["Base Color"])
+    b.inputs["Specular IOR Level"].default_value = .13
+    b.inputs["Specular Tint"].default_value = (*(.45 + .55 * warm / max(warm.max(), 1e-6)), 1)
     return mat
 
 
-def strand_object(name, pts, mat, radius):
+def strand_object(name, pts, mat, radius, width=None, tone=None):
     """Hair curves from (count, points, 3)."""
     n, k = pts.shape[:2]
     cu = bpy.data.hair_curves.new(name)
     cu.add_curves([k] * n)
     cu.points.foreach_set("position", pts.astype(np.float32).ravel())
-    taper = np.interp(np.linspace(0, 1, k), [0, .6, 1], [1, .85, .15]) * radius
-    cu.points.foreach_set("radius", np.tile(taper, n).astype(np.float32))
+    r = np.interp(np.linspace(0, 1, k), [0, .12, .6, 1], [.30, 1, .85, .12])[None] * radius * (np.ones(n) if width is None else width)[:, None]
+    cu.points.foreach_set("radius", r.astype(np.float32).ravel())
+    if tone is not None:
+        cu.attributes.new("tone", "FLOAT", "CURVE").data.foreach_set("value", np.asarray(tone, np.float32))
     cu.materials.append(mat)
     return link(bpy.data.objects.new(name, cu))
+
+
+def beard_object(name, head, rng, style, length, color, hh, hw, face_o):
+    """Whiskers as fine mesh, so they move with the jaw and lips: every face control that reaches them is copied and linked."""
+    s, roots = groom.beard(head, rng, style=style, length=length)
+    keys = head.keys(roots, np.where(roots[:, 2] > head.mouth_line(roots[:, 0]), 1.0, -1.0))
+    part = groom.strips(s, .0040)
+    per = len(part.v) // len(roots)
+    part.v = hw(part.v)
+    part.keys = {k: np.repeat(v, per, 0) * hh for k, v in keys.items() if np.abs(v).max() > .003 and not k.startswith("brow")}
+    o = build_mesh(f"{name} beard", part, [strand_material(f"{name} whiskers", color, mesh=True)])
+    for kb in o.data.shape_keys.key_blocks[1:]:
+        d = kb.driver_add("value").driver
+        d.type = "AVERAGE"
+        x = d.variables.new()
+        x.targets[0].id_type, x.targets[0].id = "KEY", face_o.data.shape_keys
+        x.targets[0].data_path = f'key_blocks["{kb.name}"].value'
+    return o
 
 
 def eye_material(name, iris):
@@ -503,21 +554,29 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
                        hair_color: str = "#4a2a18", eyes: str = "#5a7d3a",
                        outfit: Literal["dress", "shirt", "sweater", "coat"] = "shirt", colors: dict | None = None,
                        extras: list[str] | None = None, face: dict | None = None, location: list[float] | None = None,
-                       rotation: float = 0, seed: int = 1) -> dict:
+                       rotation: float = 0, seed: int = 1, hair_length: float = 1, hair_volume: float = 1,
+                       beard_length: float = 1) -> dict:
     """Create a complete animated-film style character: sculpted face, eyes, hair, body, five-finger hands, clothes, rig and 23 facial controls. Faces -Y.
 
     height: metres; default suits the age
     colors: {"top":"#..","bottom":"#..","shoes":"#..","accent":"#.."}; dress and coat use top and accent
-    extras: any of scarf, glasses, beard, belt, freckles, lashes
+    extras: any of scarf, glasses, belt, freckles, lashes, and one of beard, goatee, moustache, stubble
     face: fine control, e.g. {"nose":1.3,"jaw":0.35,"eye_size":0.12,"eye_spacing":0.165,"cheeks":1.2,"chin":1,"lips":1,"mouth_width":0.105,"brow":1,"ears":1,"width":0.41,"round":0.8,"wrinkles":0.5,"eye_open":1}
     rotation: heading in degrees
     seed: varies the hair
+    hair_length, hair_volume, beard_length: 1 is natural for the style; e.g. .6 cropped, 1.5 long
     """
     if name in bpy.data.objects:
         raise ToolError(f"'{name}' already exists. Pick another name or delete it first")
     extras = set(extras or [])
-    if bad := extras - {"scarf", "glasses", "beard", "belt", "freckles", "lashes"}:
-        raise ToolError(f"Unknown extras: {', '.join(bad)}. Available: scarf, glasses, beard, belt, freckles, lashes")
+    if bad := extras - {"scarf", "glasses", "belt", "freckles", "lashes", *groom.BEARDS}:
+        raise ToolError(f"Unknown extras: {', '.join(bad)}. Available: scarf, glasses, belt, freckles, lashes, {', '.join(groom.BEARDS)}")
+    if len(whiskers := [x for x in groom.BEARDS if x in extras]) > 1:
+        raise ToolError(f"Pick one of {', '.join(whiskers)}")
+    whiskers = whiskers[0] if whiskers else ""
+    for k, v in (("hair_length", hair_length), ("hair_volume", hair_volume), ("beard_length", beard_length)):
+        if not .2 <= v <= 3:
+            raise ToolError(f"{k} must be between 0.2 and 3")
     if bad := set(face or {}) - set(fg.DEFAULT_FACE):
         raise ToolError(f"Unknown face settings: {', '.join(bad)}. Available: {', '.join(fg.DEFAULT_FACE)}")
     a = AGES[age]
@@ -533,8 +592,8 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
     # materials
     sc = np.array(rgba(skin)[:3])
     blush = [float(x) for x in sc * (1.0, .50, .46)]
-    lipc = [float(x) for x in (sc * ((.90, .47, .50) if age == "child" else (.86, .46, .44)) if "beard" not in extras and age != "elder" else sc * (.90, .62, .58))]
-    m_skin = surface_material(f"{name} skin", skin, .50, kind="skin", blush=blush, lips=lipc, scale=H / 1.7)
+    lipc = [float(x) for x in (sc * ((.90, .47, .50) if age == "child" else (.86, .46, .44)) if not whiskers and age != "elder" else sc * (.90, .62, .58))]
+    m_skin = surface_material(f"{name} skin", skin, .50, kind="skin", blush=blush, lips=lipc, scale=H / 1.7, roots=hair_color)
     m_mouth = surface_material(f"{name} mouth", "#4a0f14", .45, kind="leather")
     m_hair = surface_material(f"{name} hair", hair_color, .42, kind="hair")
     from .materials import ensure
@@ -581,7 +640,7 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         c = hw(head.eye_center(sg))
         bones.append((f"eye.{s}", "head", c, c + (0, -.12 * hh, 0)))
         if hair == "pigtails":  # tails swing on their own bones: see spring_bones
-            q = hw(fg.on_scalp(head, np.array([sg * .8824, .4585, -.0998]), np.array(.06)))
+            q = hw(groom.Skull(head).at(groom.PIGTAIL * (sg, 1, 1), .03))
             bones.append((f"hair.{s}", "head", q, q + np.array([sg * .06, .02, -.50]) * hh))
     if "scarf" in extras:
         z_ = np.array([.028 * L, -.080 * L, .905 * L])
@@ -624,12 +683,14 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
     for sg in (1, -1):
         parts += [*head.lids(sg), head.brow(sg, {"elder": 1.7, "child": .75}.get(age, 1)), head.ear(sg)]
     parts += head.teeth()
-    strands: list = []
-    tails = []
-    for p in fg.hair(head, hair, rng, strands=strands):
-        (tails if getattr(p, "group", "") else parts).append(p)
-    if "beard" in extras:
-        parts += fg.beard(head, rng)
+    recede = {"elder": .75, "adult": .25 if whiskers else 0}.get(age, 0)
+    sh_, rs = (np.asarray(j["shoulder"], float) - org) / hh, .062 * L / hh * g
+    chest_ = (np.array([0, 0, .80 * L]) - org) / hh
+    trunk = [(sh_ * (-1, 1, 1), sh_, rs), (chest_, chest_ - (0, 0, .8), .105 * L / hh * g), (np.array([0, .03, -.3]), np.array([0, .05, .15]), a["neck"] * L / hh * 1.15)]
+    grown = groom.hair(head, hair, rng, length=hair_length, volume=hair_volume, recede=recede, body=trunk)
+    groom.shade(head, parts[0], style=hair, beard_style=whiskers, recede=recede)
+    tails = [p for p in grown.parts if getattr(p, "group", "")]
+    parts += [p for p in grown.parts if not getattr(p, "group", "")]
     if "glasses" in extras:
         for sg in (1, -1):
             c = head.eye_center(sg) + (0, -head.p["eye_size"] * 1.55, -.01)
@@ -655,13 +716,17 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
             fr = np.maximum(fr, gauss(np.linalg.norm(hp.v - q, axis=1) / (.0075 * hh * rng.uniform(.7, 1.2))))
         hp.tint[:, 2] = np.maximum(hp.tint[:, 2], fr * .38)
     whole = Part.join([hp, nk])
+    brows = "#" + "".join(f"{int(round(255 * x)):02x}" for x in np.array(rgba(hair_color, linear=False)[:3]) * (.62 if sum(rgba(hair_color)[:3]) > .9 else .75))
     face_o = build_mesh(f"{name} face", whole, [m_skin, m_mouth, m_hair, m_lash, m_teeth, m_tongue, m_accent,
-                                                ensure(f"{name} frames", {"color": "#2a1c14", "roughness": .3})])
+                                                ensure(f"{name} frames", {"color": "#2a1c14", "roughness": .3}), ensure(f"{name} brows", {"color": brows, "roughness": .6})])
     zz = whole.v[:, 2]
     isneck = np.arange(len(whole.v)) >= len(hp.v)
     k = np.where(isneck, smooth(.93 * L, cz + .12 * hh, zz), 1.0)
     low = np.where(isneck, 1 - smooth(.87 * L, .93 * L, zz), 0.0)
     add(face_o, {"head": k, "neck": (1 - k) * (1 - low), "chest": (1 - k) * low})
+    if whiskers:
+        o = beard_object(name, head, rng, whiskers, beard_length, hair_color, hh, hw, face_o)
+        add(o, {"head": np.ones(len(o.data.vertices))})
     for t_ in tails:
         t_.v = hw(t_.v)
         o = build_mesh(f"{name} {t_.group}", t_, [m_hair] * 3)
@@ -928,10 +993,13 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
     bpy.ops.object.mode_set(mode="OBJECT")
     for pb in arm.pose.bones:
         pb.rotation_mode = "XYZ"
-    if strands:  # the hairs themselves, riding on their bones
+    if grown.strands:  # the hairs themselves, riding on their bones
         m_fine = strand_material(f"{name} hair strands", hair_color)
-        for g_ in sorted({q for _, q in strands}):
-            o = strand_object(f"{name} strands{' ' + g_ if g_ else ''}", hw(np.concatenate([x for x, q in strands if q == g_])), m_fine, .0021 * hh)
+        for g_ in sorted({s.group for s in grown.strands}):
+            of = [s for s in grown.strands if s.group == g_]
+            k = max(s.pts.shape[1] for s in of)
+            pts = np.concatenate([groom.resample(s.pts, k) for s in of])
+            o = strand_object(f"{name} strands{' ' + g_ if g_ else ''}", hw(pts), m_fine, .0034 * hh, np.concatenate([s.width for s in of]), np.concatenate([s.tone for s in of]))
             o.parent, o.parent_type, o.parent_bone = arm, "BONE", g_ or "head"
             update()
             o.matrix_world = arm.matrix_world.copy()
