@@ -109,6 +109,7 @@ class Engine:
         s.cycles.samples = 128
         s.cycles.use_denoising = True
         s.cycles.device = "GPU" if self.gpu["devices"] else "CPU"
+        s.cycles.denoising_use_gpu = bool(self.gpu["devices"])  # on the CPU it can take as long as the render
         if not s.world:
             s.world = bpy.data.worlds.new("World")
         self.project = None
