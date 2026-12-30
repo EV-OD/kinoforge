@@ -56,3 +56,11 @@ def test_cancel_stops_every_process(scene, tmp_path):
     for p in j.procs:
         p.wait(20)
     assert not (tmp_path / "c.mp4").exists()
+
+
+def test_new_scenes_keep_the_fast_cycles_settings(kf):
+    c = bpy.context.scene.cycles
+    c.adaptive_threshold, c.denoising_use_gpu = .05, True
+    kf.scene_manage(action="add", name="Shot 2")
+    n = bpy.data.scenes["Shot 2"].cycles
+    assert round(n.adaptive_threshold, 3) == .05 and n.denoising_use_gpu

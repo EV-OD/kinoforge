@@ -42,6 +42,8 @@ def main() -> None:
     bpy.context.window.scene = s
     s.frame_start, s.frame_end, s.frame_step = spec["start"], spec["end"], spec.get("step", 1)
     s.render.use_overwrite = True
+    if s.render.engine == "CYCLES" and not s.render.use_sequencer:  # an edit would hold every shot in memory at once
+        s.render.use_persistent_data = True  # only rebuild what moved since the last frame
     n = [0]
 
     def tick(*_):

@@ -107,6 +107,7 @@ class Engine:
         s.eevee.use_raytracing = True
         s.eevee.taa_render_samples = 32
         s.cycles.samples = 128
+        s.cycles.adaptive_threshold = .03  # a third faster than .01, and the denoiser hides the difference
         s.cycles.use_denoising = True
         s.cycles.device = "GPU" if self.gpu["devices"] else "CPU"
         s.cycles.denoising_use_gpu = bool(self.gpu["devices"])  # on the CPU it can take as long as the render

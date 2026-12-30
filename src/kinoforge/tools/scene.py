@@ -167,6 +167,7 @@ def scene_manage(action: Literal["add", "switch", "remove", "rename", "duplicate
             s.cycles.device, s.cycles.samples = cur.cycles.device, cur.cycles.samples
             s.cycles.use_denoising = True
             s.cycles.denoising_use_gpu = cur.cycles.denoising_use_gpu
+            s.cycles.adaptive_threshold = cur.cycles.adaptive_threshold
             s.eevee.use_raytracing, s.eevee.taa_render_samples = True, cur.eevee.taa_render_samples
             s.world = bpy.data.worlds.new(name)
         bpy.context.window.scene = s
