@@ -245,7 +245,7 @@ def shot(name, k, start, keys, lens, focus=None, fstop=2.8, shake=None, breath=1
         K.camera_set(name=n, focus=focus, fstop=fstop)
     K.camera_cut(frame=int(start), camera=n)
     cuts.append((int(start), k))
-    keyed.append((int(start), k, keys[0][1], keys[-1][1], focus in ("Tara face", "Jugnu"), key))
+    keyed.append((int(start), k, keys[0][1], keys[-1][1], focus, key))
     marks[name] = int(start)
 
 
@@ -831,15 +831,15 @@ cam("four stones", 3, 109, 115, track, 30, shake=[(T(109), 0), (T(113.9), .006),
 face("happy", T(112.7), .5, 6)
 face("surprised", T(114.4), 1.1, 3)
 # ---- the edge: hands first, then knees
-cam("far edge", 3, 115, 120, [(115, (.50, -7.0, .42), (.02, -4.9, .55)), (117.5, (.46, -6.75, .46), (.02, -5.05, .52)), (120, (.42, -6.6, .52), (.02, -5.05, .62))], 40, "Tara face", 4, shake=[(T(115.45), 0), (T(115.5), .05), (T(115.9), 0)])
+cam("far edge", 3, 115, 120, [(115, (.55, -8.1, 1.12), (.02, -4.6, 1.06)), (115.45, (.50, -7.2, 1.08), (.02, -5.1, .97)), (115.9, (.46, -6.72, .98), (.02, -5.2, .74)), (117.5, (.45, -6.68, .97), (.02, -5.2, .75)), (120, (.42, -6.6, 1.02), (.02, -5.1, .87))], 54, "Tara face", 4, shake=[(T(115.45), 0), (T(115.5), .05), (T(115.9), 0)])
 K.idle(character="Tara", start=T(115.7), end=T(120.2), energy=.8)
 write_curves(TARA, "location", [T(115.55), T(120.2)], np.array([O(3, 0, -5.05)] * 2))
-sink(115.5, 120.1, [(115.5, -.10), (115.8, -.27), (117.4, -.25), (118.6, -.21), (120, -.12)], [(115.5, 30), (115.8, 74), (117.0, 66), (118.0, 30), (120, 14)])
+sink(115.5, 120.1, [(115.5, -.06), (115.8, -.13), (117.4, -.12), (118.6, -.09), (120, -.05)], [(115.5, 26), (115.8, 50), (117.0, 44), (118.0, 24), (120, 12)])
 arms([(114.9, "reach"), (115.7, "reach"), (116.9, "reach"), (117.7, "near"), (120.1, "near")], out=1, lead=5)
 face("afraid", T(115.6), 1.0, 3)
 face("sad", T(117.8), .9, 6)
 face("happy", T(119.3), 1.1, 6)
-gaze.append(("Jugnu", T(117.7), T(120)))
+gaze.append((list(O(3, .34, -5.80, .62)), T(117.7), T(120)))  # towards him, but not so far down that the scarf hides her mouth
 shine(104.6, .25)
 shine(106.5, .40)
 shine(115.3, .22)
@@ -1155,12 +1155,17 @@ KEY = bpy.data.objects["Key"]
 rows = []
 for i, (a, _, c0, c1, on, strong) in enumerate(keyed):
     b = keyed[i + 1][0] if i + 1 < len(keyed) else END + 1
-    for f in sorted({*range(a, b, 4), b - 1}):
-        p = Vector(root_state(RIG, f)[0]) + Vector((0, 0, .88))
+    face_ = on == "Tara face"
+    for f in sorted({*range(a, b, 6 if face_ else 4), b - 1}):
+        if face_:  # close on her: the light stays level with her face, or its lower half falls into shadow when she bends
+            S.frame_set(f)
+            p = (TARA.matrix_world @ TARA.pose.bones["head"].matrix).translation + Vector((0, 0, .05))
+        else:
+            p = Vector(root_state(RIG, f)[0]) + Vector((0, 0, .88))
         d = Vector(c0).lerp(Vector(c1), (f - a) / max(b - a, 1)) - p
         d = rot("z", 38 if d.x < 0 else -38) @ Vector((d.x, d.y, 0)).normalized()
-        at = p + d * 1.25 + Vector((0, 0, .75))
-        rows.append((f, tuple(at), tuple((p - at).to_track_quat("-Z", "Y").to_euler()), (15 if on else 5) * strong))
+        at = p + d * (1.15 if face_ else 1.25) + Vector((0, 0, .23 if face_ else .75))
+        rows.append((f, tuple(at), tuple((p - at).to_track_quat("-Z", "Y").to_euler()), (19 if face_ else 15 if on else 5) * strong))
 write_curves(KEY, "location", [q[0] for q in rows], np.array([q[1] for q in rows]))
 curve(KEY.data, "energy", [(q[0], q[3]) for q in rows], "LINEAR")
 KEY.rotation_mode = "XYZ"
@@ -1188,6 +1193,10 @@ for k, p in enumerate(sets):
         for f, v in ((0, True), (a2, False), (b, True)):
             o.hide_render = v
             o.keyframe_insert("hide_render", frame=f)
+for i in range(len(STONES)):  # seen from the far edge, a ring is only a stray white hook
+    o = bpy.data.objects[f"Stone light {i}"]
+    o.hide_render = True
+    o.keyframe_insert("hide_render", frame=T(115))
 kit.fog.keys(mood, bg)
 for m in bpy.data.materials:
     if not m.name.startswith(("Beam", "Vein", "Fireflies", "Jugnu", "Way", "Swarm")):

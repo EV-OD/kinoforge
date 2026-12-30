@@ -306,7 +306,7 @@ Times are minutes, seconds and tenths, counted from the first frame. Camera heig
 
 ### Shot 26 · 1:55.0–2:00.0 · The edge
 
-**Camera.** Low, 35 mm, 0.35 m high on the far edge, looking along it. Shakes once.
+**Camera.** Close, 54 mm, 1.0 m high on the far edge, a little above her and framed from the chest up, so we are with her face and her hands. Shakes once.
 
 **Picture.** 1:55.0 She is already in the air, reaching, both hands wide open. 1:55.5 Her chest hits the edge. Fingers dig into roots. 1:56.4 One leg, a knee, the other knee. She rolls onto her back and lies there. 1:57.8 Her hand flies to the scarf. The fold is dark. 1:58.4 Dark. 1:59.2 Blink. She laughs without any sound.
 
