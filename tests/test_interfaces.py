@@ -56,6 +56,16 @@ def test_cli_project_file(tmp_path, home):
     assert json.loads(r.stdout)[0]["name"] == "Box"
 
 
+def test_cli_path_can_be_a_property_or_a_curve(tmp_path, home):
+    p = str(tmp_path / "a.blend")
+    r = cli("-p", p, "raw_set", "--path", "scene.cycles.max_bounces", "--value", "5", env=home)
+    assert r.returncode == 0, r.stderr
+    r = cli("-p", p, "raw_get", "--path", "scene.cycles.max_bounces", env=home)
+    assert r.returncode == 0 and json.loads(r.stdout) == 5, r.stderr
+    r = cli("-p", p, "follow_path", "--object", "Nobody", "--path", "Track", env=home)
+    assert r.returncode == 1 and str(tmp_path.cwd()) not in r.stderr
+
+
 def test_cli_errors(home):
     r = cli("object_ad", env=home)
     assert r.returncode == 1 and "Did you mean" in r.stderr

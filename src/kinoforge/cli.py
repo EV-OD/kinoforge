@@ -54,6 +54,10 @@ def quiet_stdout():
     return out
 
 
+# their "path" is an engine property or the name of a curve
+PATH_IS_NOT_A_FILE = {"raw_get", "raw_set", "raw_describe", "follow_path"}
+
+
 def self_cmd() -> list[str]:
     return [sys.executable, "-m", "kinoforge"]
 
@@ -85,7 +89,7 @@ def parse_flags(argv: list[str], schema: dict) -> dict:
                 raise ToolError(f"Unexpected argument '{a}'")
             v, s = a, props.get(k, {})
         t = s.get("type")
-        if t in ("array", "object") or "anyOf" in s or not s:
+        if t in ("array", "object") or t is None:  # no type: a union or any value
             try:
                 v = json.loads(v)
             except json.JSONDecodeError:
@@ -257,6 +261,8 @@ def main() -> None:
                     return usage(t)
                 a = parse_flags(rest, t["inputSchema"])
                 for k in ("path", "image", "font", "hdri"):  # relative to the caller, not the studio
+                    if k == "path" and t["name"] in PATH_IS_NOT_A_FILE:
+                        continue
                     if isinstance(a.get(k), str) and not a[k].startswith("~"):
                         a[k] = str(Path(a[k]).resolve())
                 if is_local and t["name"] == "render_video":
