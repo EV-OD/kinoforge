@@ -2,28 +2,93 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Live preview test</title>
+<title>Live preview</title>
+<link rel="icon" href="data:,">
 <style>
-  body { margin: 0; background: #0b1417; color: #dfe9e8; font: 14px/1.45 system-ui, sans-serif; overflow: hidden }
-  #view { position: fixed; inset: 0 0 58px; display: grid; place-items: center }
+  :root { --night: #0d1a1c; --leaf: #15282a; --moss: #234041; --mist: #dfeae7; --haze: #9db5b1; --glow: #ffc861; --rust: #f08a5d }
+  * { box-sizing: border-box }
+  body { margin: 0; height: 100dvh; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 340px; background: var(--night); color: var(--mist); font: 15px/1.5 "Avenir Next", Avenir, system-ui, sans-serif }
+  button, textarea { font: inherit; color: inherit }
+  button { background: var(--moss); border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer }
+  button:hover { background: #2f5456 }
+  :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px }
+  #view { position: relative; display: grid; place-items: center; min-width: 0; overflow: hidden; background: #050a0b }
+  #stage { position: relative; overflow: hidden; container-type: size }
   canvas { display: block }
-  #bar { position: fixed; inset: auto 0 0; height: 58px; display: flex; align-items: center; gap: 14px; padding: 0 16px; background: #12201f; box-sizing: border-box }
-  button { font: inherit; color: inherit; background: #24403c; border: 0; border-radius: 6px; padding: 7px 14px; min-width: 74px; cursor: pointer }
-  button:hover { background: #2f534e } :focus-visible { outline: 2px solid #ffc861; outline-offset: 2px }
-  #seek { flex: 1; min-width: 80px; accent-color: #ffc861 }
-  label { white-space: nowrap; cursor: pointer }
-  #info { position: fixed; top: 10px; left: 12px; background: #0b1417c9; padding: 8px 12px; border-radius: 6px; white-space: pre; font-variant-numeric: tabular-nums }
+  #title { position: absolute; inset: 0; opacity: 0; pointer-events: none }
+  #title span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-family: Luminari, Papyrus, Georgia, serif; text-shadow: 0 0 .5em #ffb84f88 }
+  #caption { position: absolute; left: 8%; right: 8%; bottom: 5%; text-align: center; font-size: max(15px, 3.6cqh); line-height: 1.3; text-shadow: 0 1px 3px #000, 0 0 10px #000; pointer-events: none; text-wrap: balance }
+  #start { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; background: #050a0bcc; text-align: center }
+  #start[hidden] { display: none }
+  #start h1 { font: 400 clamp(24px, 7cqh, 52px)/1.1 Luminari, Papyrus, Georgia, serif; margin: 0; color: #ffe9b8; text-wrap: balance; padding: 0 16px }
+  #start button { background: var(--glow); color: #2a1c02; font-weight: 600; padding: 10px 26px; font-size: 17px }
+  #start button[hidden] { display: none }
+  progress { width: 240px; accent-color: var(--glow) }
+  #fps { position: absolute; top: 8px; right: 10px; font-size: 13px; color: var(--haze); font-variant-numeric: tabular-nums; pointer-events: none }
+  aside { grid-row: 1 / 3; grid-column: 2; background: var(--leaf); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0 }
+  aside header { padding: 14px 16px 10px }
+  aside h2 { margin: 0; font-size: 17px; font-weight: 600 }
+  #count { color: var(--haze); font-size: 14px }
+  #shots { overflow-y: auto; margin: 0; padding: 0 8px; list-style: none }
+  #shots button { width: 100%; display: grid; grid-template-columns: 2.1em 1fr auto auto; gap: 8px; text-align: left; background: none; padding: 5px 8px; font-size: 14px; align-items: baseline }
+  #shots button:hover { background: #1c3536 }
+  #shots [aria-current] button { background: var(--moss) }
+  #shots span:first-child, #shots time { color: var(--haze); font-variant-numeric: tabular-nums }
+  .ok::after { content: "Good"; color: #8fdc9c } .fix::after { content: "Change"; color: var(--rust) }
+  #now { padding: 12px 16px 14px; border-top: 1px solid var(--moss); display: grid; gap: 9px }
+  #now h3 { margin: 0; font-size: 16px; font-weight: 600 }
+  #verdict { display: flex; gap: 8px }
+  #verdict button { flex: 1 }
+  #verdict [aria-pressed=true][data-v=ok] { background: #2f7a45 } #verdict [aria-pressed=true][data-v=fix] { background: #a24a24 }
+  textarea { width: 100%; height: 62px; resize: vertical; background: var(--night); border: 1px solid var(--moss); border-radius: 6px; padding: 7px 9px }
+  textarea::placeholder { color: var(--haze) }
+  #saved { color: var(--haze); font-size: 13px; min-height: 1.5em }
+  details { font-size: 14px } summary { cursor: pointer; color: var(--haze) }
+  #script { max-height: 24vh; overflow-y: auto } #script p { margin: 6px 0 }
+  footer { grid-column: 1; padding: 6px 16px 10px; background: var(--leaf) }
+  #line { position: relative; padding: 8px 0 2px }
+  #seek { width: 100%; margin: 0; accent-color: var(--glow); display: block }
+  #marks { position: relative; height: 6px; margin: 0 8px }
+  #marks i { position: absolute; top: 0; width: 1px; height: 6px; background: var(--haze); opacity: .6 }
+  #keys { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px }
+  #play { min-width: 82px; font-weight: 600 }
+  #time { font-variant-numeric: tabular-nums; color: var(--haze); margin-right: auto }
+  label { display: flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap }
+  input { accent-color: var(--glow) } #volume { width: 84px }
+  @media (max-width: 860px) {
+    body { grid-template: auto auto minmax(0, 1fr) / 1fr } #view { aspect-ratio: 16/9 }
+    aside { grid-row: 3; grid-column: 1; display: block; overflow-y: auto } #shots { overflow: visible }
+  }
 </style>
-<div id="view"></div>
-<div id="info" role="status">Loading the jungle…</div>
-<div id="bar">
-  <button id="play">Pause</button>
-  <input id="seek" type="range" min="0" value="0" step="1" aria-label="Frame">
-  <label><input type="checkbox" id="cull" checked> Skip what the camera can't see</label>
-  <label><input type="checkbox" id="lod" checked> Lighter far plants</label>
-  <label><input type="checkbox" id="all"> Whole film's jungle</label>
-  <label><input type="checkbox" id="free"> Free camera</label>
-</div>
+<main id="view"><div id="stage">
+  <div id="title" aria-hidden="true"><span></span></div>
+  <div id="caption" aria-live="off"></div>
+  <div id="fps"></div>
+  <div id="start"><h1 id="name">Loading</h1><progress id="load" max="1" value="0" aria-label="Loading"></progress><div id="what" role="status">Fetching the scene</div><button id="go" hidden>Play with sound</button></div>
+</div></main>
+<aside>
+  <header><h2>Shots</h2><div id="count"></div></header>
+  <ol id="shots"></ol>
+  <section id="now" aria-label="Your review of this shot">
+    <h3 id="shot"></h3>
+    <div id="verdict"><button data-v="ok" aria-pressed="false">Good</button><button data-v="fix" aria-pressed="false">Needs change</button></div>
+    <textarea id="note" aria-label="Note for this shot" placeholder="What should change in this shot?"></textarea>
+    <details><summary>What the script asks for</summary><div id="script"></div></details>
+    <div id="saved" role="status"></div>
+  </section>
+</aside>
+<footer>
+  <div id="line"><input id="seek" type="range" min="0" value="0" step="1" aria-label="Position in the film"><div id="marks"></div></div>
+  <div id="keys">
+    <button id="play">Play</button><button id="prev">Previous shot</button><button id="next">Next shot</button>
+    <span id="time"></span>
+    <label><input type="checkbox" id="loop"> Repeat this shot</label>
+    <label><input type="checkbox" id="caps" checked> Captions</label>
+    <label><input type="checkbox" id="free"> Look around</label>
+    <label>Volume <input type="range" id="volume" min="0" max="1" step=".05" value="1"></label>
+    <button id="full">Full screen</button>
+  </div>
+</footer>
 <script type="importmap">{"imports": {"three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/"}}</script>
 <script type="module" src="./player.js"></script>
 </html>

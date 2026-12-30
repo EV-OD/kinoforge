@@ -1,4 +1,4 @@
-"""Pack one shot of a built scene for the browser player.
+"""Pack a built scene, one shot or a whole film, for the browser player.
 
     kinoforge run prototypes/live_preview/export.py stage.blend first_frame last_frame out_folder
 
@@ -64,8 +64,16 @@ def principled(m):
     return next((n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), None) if m and m.node_tree else None
 
 
+def ramp_of(sock):
+    """[[position, r, g, b]...] when a colour ramp drives this socket."""
+    n = sock.links[0].from_node if sock.links else None
+    return [[e.position, *list(e.color)[:3]] for e in n.color_ramp.elements] if n and n.bl_idname == "ShaderNodeValToRGB" else None
+
+
 def material(m):
     b = principled(m)
+    if m and m.node_tree and "beam" in m.node_tree.nodes:
+        return {"name": m.name, "beam": list(m.node_tree.nodes["beam"].inputs[0].default_value)[:3], "power": m.node_tree.nodes["power"].outputs[0].default_value, "nofog": True}
     d = {"name": m.name if m else "none", "color": [.5, .5, .5], "rough": .7}
     if not b:
         em = next((n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeEmission"), None) if m and m.node_tree else None
@@ -78,6 +86,17 @@ def material(m):
     k = b.inputs["Emission Strength"].default_value
     if k > 0:
         d["emit"] = [x * k for x in list(b.inputs["Emission Color"].default_value)[:3]]
+    rp = ramp_of(b.inputs["Emission Color"])
+    if rp and any(n.bl_idname == "ShaderNodeLayerWeight" for n in m.node_tree.nodes):
+        d["rim"], d["emit"] = rp, [k] * 3  # colour depends on how much the surface faces us
+    elif rp:
+        d["core"], d["emit"] = rp, [k] * 3  # colour depends on the distance from a point
+        mp = next(n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeMapping")
+        d["core_at"], d["core_scale"] = list(mp.inputs["Location"].default_value), list(mp.inputs["Scale"].default_value)
+    if not any(n.type == "GROUP" and n.node_tree and n.node_tree.name == "Jungle mist" for n in m.node_tree.nodes):
+        d["nofog"] = True
+    if b.inputs["Alpha"].default_value < 1 and not b.inputs["Alpha"].links:
+        d["alpha"] = b.inputs["Alpha"].default_value
     if b.inputs["Transmission Weight"].default_value > .3:
         d["glass"] = True
     layers = []
@@ -233,7 +252,7 @@ def tiles(c, cell):
         yield {**{n: c[n][u] for n in ("v", "pos", "nor", "uv")}, "tri": inv.reshape(-1, 3), "mat": c["mat"][k.ravel() == t]}
 
 
-def scenery(ob):
+def scenery(ob, whole=False):
     """Entries for one mesh used by plants, stones or ground: full, and lighter versions for far away."""
     k = ob.data.name if not ob.modifiers else ob.original.name
     if k in mesh_ids:
@@ -254,14 +273,14 @@ def scenery(ob):
     col = baked(t)
     c = corners(me)
     ids = []
-    if len(c["tri"]) > 60000:
+    if len(c["tri"]) > 60000 and not whole:
         for part in tiles(c, 7.0):
             meshes.append({"name": k, "lods": [pack(part, slots, None if col is None else col[part["v"]])]})
             ids.append(len(meshes) - 1)
     else:
         lods = [pack(c, slots, None if col is None else col[c["v"]])]
         tree = None
-        for ratio in (.30, .08):
+        for ratio in () if whole else (.30, .08):
             if len(c["tri"]) * ratio < 24:
                 break
             t.modifiers.clear()
@@ -287,7 +306,6 @@ def scenery(ob):
 # ---- what stands still
 hero = next((o for o in S.objects if o.type == "ARMATURE" and o.get("kf_character")), None)
 sets = [o for o in S.objects if o.instance_type == "COLLECTION"]
-here = [o.name for o in sets if not o.hide_render]
 for o in sets:
     o.hide_viewport = o.hide_render = False
 bpy.context.view_layer.update()
@@ -303,47 +321,160 @@ insts = {}
 for (n, owner), ms in groups.items():
     o = bpy.data.objects[n]
     for mid in scenery(o.evaluated_get(bpy.context.evaluated_depsgraph_get())):
-        insts.setdefault((mid, owner in here), []).extend(ms)
-instances = [{"mesh": k[0], "here": k[1], "m": put(np.stack(v)), "n": len(v)} for k, v in insts.items()]
+        insts.setdefault((mid, owner), []).extend(ms)
+instances = [{"mesh": k[0], "set": k[1], "m": put(np.stack(v)), "n": len(v)} for k, v in insts.items()]
 print("scenery", len(meshes), "meshes", sum(x["n"] for x in instances), "copies", round(time.time() - T0, 1), "s")
-for o in sets:
-    o.hide_viewport = o.name not in here
+for o in sets:  # their places are known now; without them time runs much faster
+    o.hide_viewport = True
 
-# ---- what moves
-movers = [o for o in S.objects if o.type == "MESH" and not o.hide_render and not (o.parent and o.parent == hero) and o.name.split()[0] != "live"
-          and not any(m and m.surface_render_method == "BLENDED" for m in o.data.materials if "Beam" in m.name)]
-mv = {o.name: [] for o in movers}
-arm_frames, keys_frames, cams, lights_f = [], [], [], []
+# ---- what moves, glows and grows, frame by frame
+TYPES = ("MESH", "CURVE")
+cand = [o for o in S.objects if o.type in TYPES and o.instance_type == "NONE" and o.parent != hero and o.name.split()[0] != "live"]
+growers = {o.name: None for o in cand if o.type == "CURVE" or ("Growth" in o.modifiers and o.modifiers["Growth"].node_group.animation_data)}
+mv = {o.name: [None, []] for o in cand}  # first frame seen, matrices since then
+gv = {n: [] for n in growers}
 lamps = [o for o in S.objects if o.type == "LIGHT"]
+arm_frames, keys_frames, cams, lights_f, set_f, fog, skies = [], [], [], [], [], [], []
 bones = [b.name for b in hero.data.bones]
 rest = {b.name: b.matrix_local.inverted() for b in hero.data.bones}
 face = bpy.data.objects[hero["kf_face"]]
+for o in S.objects:
+    if o.parent == hero and o != face:
+        o.hide_viewport = True  # only the bones matter here
 kb = face.data.shape_keys.key_blocks
 fogn = bpy.data.node_groups.get("Jungle mist")
-fog = []
+wn = S.world.node_tree.nodes.get("sky")
+glows = [m for m in bpy.data.materials if m.node_tree and m.users and m.node_tree.animation_data and (principled(m) or "beam" in m.node_tree.nodes)]
+gl_f = {m.name: [] for m in glows}
+ZERO = np.zeros(12, np.float32)
+
+
+def m34(m):
+    return np.array(m, np.float32)[:3].T.ravel()  # the last row is always 0 0 0 1
+
+
+def focus(cam):
+    """Distance that is sharp, and how fast things blur away from it (part of the picture height)."""
+    d = cam.data.dof
+    if not d.use_dof:
+        return [0, 0]
+    dist = d.focus_distance
+    if d.focus_object:
+        t = d.focus_object
+        w = t.matrix_world @ t.pose.bones[d.focus_subtarget].matrix if d.focus_subtarget and t.pose else t.matrix_world
+        dist = -(cam.matrix_world.inverted() @ w.translation).z
+    f = cam.data.lens / 1000
+    return [dist, f * f / (d.aperture_fstop * max(dist - f, .01)) / (cam.data.sensor_width / 1000 * 9 / 16)]
+
+
+def hide_curve(o):  # a set hidden in the viewport no longer updates, so its own curve is asked
+    act = o.animation_data and o.animation_data.action
+    return next((c for la in act.layers for st in la.strips for bag in st.channelbags for c in bag.fcurves if c.data_path == "hide_render"), None) if act else None
+
+
+set_hide = {o.name: hide_curve(o) for o in sets}
+tick = time.time()
 for f in FR:
     S.frame_set(f)
-    for o in movers:
-        mv[o.name].append(mat4(o.matrix_world))
-    arm_frames.append(np.concatenate([mat4(hero.matrix_world @ hero.pose.bones[b].matrix @ rest[b]) for b in bones]))
+    for o in cand:
+        q = mv[o.name]
+        if o.hide_render:
+            if q[0] is not None:
+                q[1].append(ZERO)
+            continue
+        m = m34(o.matrix_world)
+        if q[0] is None:
+            if not m[:9].any():
+                continue
+            q[0] = f - f0
+        q[1].append(m)
+    for n in gv:
+        o = bpy.data.objects[n]
+        gv[n].append(o.data.bevel_factor_end if o.type == "CURVE" else o.modifiers["Growth"].node_group.nodes["grow"].outputs[0].default_value)
+    for m in glows:
+        if "beam" in m.node_tree.nodes:
+            gl_f[m.name].append([m.node_tree.nodes["power"].outputs[0].default_value] * 6)
+        else:
+            b = principled(m)
+            k, e = b.inputs["Emission Strength"].default_value, b.inputs["Emission Color"]
+            gl_f[m.name].append([*([k] * 3 if e.links else [x * k for x in list(e.default_value)[:3]]), *list(b.inputs["Base Color"].default_value)[:3]])
+    arm_frames.append(np.concatenate([m34(hero.matrix_world @ hero.pose.bones[b].matrix @ rest[b]) for b in bones]))
     keys_frames.append([k.value for k in kb[1:]])
     cam = S.camera
-    cams.append([*map(float, mat4(cam.matrix_world)), 2 * math.atan(cam.data.sensor_width / 2 / cam.data.lens * 9 / 16)])
+    cams.append([*map(float, mat4(cam.matrix_world)), 2 * math.atan(cam.data.sensor_width / 2 / cam.data.lens * 9 / 16), *focus(cam)])
     lights_f.append([[*map(float, mat4(q.matrix_world)), *[c * (0 if q.hide_render else q.data.energy) for c in q.data.color]] for q in lamps])
+    set_f.append(next((n for n, c in set_hide.items() if not (c and c.evaluate(f) > .5)), ""))
     if fogn:
         n = fogn.nodes
         fog.append([n["density"].outputs[0].default_value, *list(n["low"].outputs[0].default_value)[:3], *list(n["high"].outputs[0].default_value)[:3]])
-S.frame_set(f0)
-moving = []
-for o in movers:
-    fr = np.stack(mv[o.name])
+    if wn:
+        skies.append([*list(wn.inputs[6].default_value)[:3], *list(wn.inputs[7].default_value)[:3]])
+print("frames", len(FR), round(time.time() - tick, 1), "s")
+
+cuts = sorted((m.frame, m.name.removeprefix("Cam "), m.camera) for m in S.timeline_markers if m.camera)
+shots = [{"name": n, "from": max(a, f0) - f0, "to": min(cuts[i + 1][0] if i + 1 < len(cuts) else f1 + 1, f1 + 1) - f0} for i, (a, n, _) in enumerate(cuts)]
+shots = [x for x in shots if x["to"] > x["from"]]
+for x in shots:
+    x["set"] = set_f[(x["from"] + x["to"]) // 2]
+
+
+def seen(name):
+    """The stretch of film in which a thing is on screen, as {from, n, m}."""
+    a, ms = mv[name]
+    if a is None:
+        return None
+    k = len(ms)
+    while k and not ms[k - 1][:9].any():
+        k -= 1
+    if not k:
+        return None
+    fr = np.stack(ms[:k])
     still = np.abs(fr - fr[:1]).max() < 1e-5
-    for mid in scenery(o.evaluated_get(bpy.context.evaluated_depsgraph_get())):
-        moving.append({"mesh": mid, "m": put(fr[:1] if still else fr), "n": 1 if still else len(fr)})
-print("movers", len(moving), round(time.time() - T0, 1), "s")
+    return {"from": a, "to": a + k, "m": put(fr[:1] if still else fr), "n": 1 if still else k}
+
+
+moving, growing = [], []
+for o in cand:
+    if o.name in growers or o.type != "MESH":
+        continue
+    w = seen(o.name)
+    if w:
+        for mid in scenery(o.evaluated_get(bpy.context.evaluated_depsgraph_get()), whole=True):
+            moving.append({"mesh": mid, "shadow": bool(o.visible_shadow), **w})
+for n in growers:
+    o, w = bpy.data.objects[n], seen(n)
+    if not w:
+        continue
+    if o.type == "CURVE":
+        o.data.animation_data_clear()
+        o.data.bevel_factor_end = 1
+        bpy.context.view_layer.update()
+        me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        pts = np.array([p.co[:3] for p in o.data.splines[0].points])
+        fine = np.linspace(0, len(pts) - 1, len(pts) * 6)
+        line = np.stack([np.interp(fine, np.arange(len(pts)), pts[:, i]) for i in range(3)], 1)
+        tree = KDTree(len(line))
+        for i, p in enumerate(line):
+            tree.insert(p, i)
+        tree.balance()
+        near = np.array([tree.find(v.co)[1] for v in me.vertices])
+        along, core, soft = (near / (len(line) - 1)).astype(np.float32), line[near].astype(np.float32), .012
+    else:
+        me = o.data.copy()
+        along, core = np.empty(len(me.vertices), np.float32), np.empty(len(me.vertices) * 3, np.float32)
+        me.attributes["along"].data.foreach_get("value", along)
+        me.attributes["core"].data.foreach_get("vector", core)
+        core, soft = core.reshape(-1, 3), .10
+    c = corners(me)
+    growing.append({**pack(c, [mat_id(m) for m in me.materials], None, {"along": put(along[c["v"]]), "core": put(core[c["v"]])}), "soft": soft, "grow": put(np.array(gv[n], np.float32)), "shadow": bool(o.visible_shadow), **w})
+print("moving", len(moving), "growing", len(growing), round(time.time() - T0, 1), "s")
 
 # ---- the character
 char = []
+for o in S.objects:
+    if o.parent == hero:
+        o.hide_viewport = False
+S.frame_set(f0)
 Hm = hero.matrix_world.inverted()
 used = [i for i in range(len(kb) - 1) if max(k[i] for k in keys_frames) > .002]
 for o in [q for q in S.objects if q.parent == hero and q.type == "MESH" and not q.hide_render]:
@@ -420,12 +551,11 @@ for o in [q for q in S.objects if q.parent == hero and q.type == "CURVES"]:  # h
     char.append(pack({"v": np.arange(len(v)), "pos": v, "nor": nn, "uv": np.zeros((len(v), 2), np.float32), "tri": tri, "mat": np.zeros(len(tri), int)}, [mid_], co, {"joint": put(J), "weight": put(W), "name": o.name}))
 print("character", len(char), "parts", sum(c["tris"] for c in char), "triangles", round(time.time() - T0, 1), "s")
 
-wn = S.world.node_tree.nodes.get("sky")
-doc = {"fps": S.render.fps, "frames": len(FR), "first": f0, "materials": matdefs, "meshes": meshes, "instances": instances, "moving": moving, "character": char, "bones": len(bones),
-       "bone_frames": put(np.stack(arm_frames)), "camera": put(np.array(cams, np.float32)), "fog": put(np.array(fog, np.float32)),
-       "lights": [{"name": q.name, "type": q.data.type, "size": [getattr(q.data, "size", 0), getattr(q.data, "size_y", 0) if getattr(q.data, "shape", "") in ("RECTANGLE", "ELLIPSE") else getattr(q.data, "size", 0)]} for q in lamps],
-       "light_frames": put(np.array(lights_f, np.float32)), "exposure": S.view_settings.exposure,
-       "sky": [list(wn.inputs[6].default_value)[:3], list(wn.inputs[7].default_value)[:3]] if wn else [[.02, .05, .06], [.07, .14, .17]]}
+doc = {"fps": S.render.fps, "frames": len(FR), "first": f0, "shots": shots, "materials": matdefs, "meshes": meshes, "instances": instances, "moving": moving, "growing": growing,
+       "character": char, "bones": len(bones), "bone_frames": put(np.stack(arm_frames)), "camera": put(np.array(cams, np.float32)), "fog": put(np.array(fog, np.float32)),
+       "sky": put(np.array(skies, np.float32)), "glows": {str(mats[n]): put(np.array(v, np.float32)) for n, v in gl_f.items() if n in mats},
+       "lights": [{"name": q.name, "type": q.data.type, "shadow": bool(q.data.use_shadow)} for q in lamps],
+       "light_frames": put(np.array(lights_f, np.float32)), "exposure": S.view_settings.exposure}
 (out / "data.bin").write_bytes(b"".join(blob))
 (out / "scene.json").write_text(json.dumps(doc, default=float))
 print("DONE", round(size / 1e6, 1), "MB data,", len(images), "pictures,", round(time.time() - T0, 1), "s")
