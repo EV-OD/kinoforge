@@ -16,7 +16,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 HERE = Path(globals().get("__file__", "examples/heart_of_the_jungle/film.py")).resolve().parent
@@ -25,12 +25,13 @@ sys.path.insert(0, str(HERE))
 K = kf  # noqa: F821
 K.project_new()
 
+import firefly  # noqa: E402
 import jungle as J  # noqa: E402
 import lines  # noqa: E402
 from jungle import O, build_mesh, creeper, curve, strength  # noqa: E402
 
-from kinoforge.core.figure import Part, ball, smooth, tube  # noqa: E402
-from kinoforge.core.motion import HANDS, ArmPose, arm_track, ease, finger_basis, mix_hand, rot, write_curves  # noqa: E402
+from kinoforge.core.figure import Part, ball, tube  # noqa: E402
+from kinoforge.core.motion import ArmPose, arm_track, ease, rot, write_curves  # noqa: E402
 from kinoforge.core.util import color as rgba  # noqa: E402
 from kinoforge.tools.animation import fcurves  # noqa: E402
 from kinoforge.tools.performance import Rig, body_shift, do_jump, face_write, overlay, ramp, root_state  # noqa: E402
@@ -198,7 +199,7 @@ K.character_stylized(name="Tara", age="child", hair="pigtails", hair_color="#1d1
 TARA = bpy.data.objects["Tara"]
 RIG = Rig(TARA)
 K.voice_cast(character="Tara", engine="zonos3", **lines.TARA)
-bug = J.Firefly(kit, .025)
+bug = firefly.Firefly(kit, firefly.PALM_FEET)
 glowing = []  # Jugnu's light over the film
 
 
@@ -280,7 +281,7 @@ def flutter(p, f, a=1.0):
 
 T = lambda t: int(round(t * FPS)) + 1  # noqa: E731  seconds in the script -> frame
 END = 186 * FPS
-shut_eyes, posed = [], []
+shut_eyes = []
 black = []  # (from, to) seconds of pure dark, laid over the picture in the edit
 
 # ---------------------------------------------------------------- what her arms do
@@ -300,39 +301,50 @@ POSE = {
     "rock": lambda: P((-.02, .80, .06), (-.05, .30, 1), (0, 1, .05), "flat"),
     "reach": lambda: P((.02, .88, .10), (0, 1, .10), (0, .1, -1), "open"),
 }
+# With Jugnu her hands are not mirror images. He sits in the right one, which stays flat under him. The left one
+# lies along its back to carry it, or arches over him as a roof. Measured: they touch, and never pass through each other.
+BED = dict(index=(4, 12, 9, 6), middle=(9, 15, 10, 1), ring=(14, 18, 12, -2), pinky=(20, 22, 13, -6), thumb=(-2, 14, 14, -8))
+UNDER = dict(index=(5, 9, 7, 3), middle=(5, 9, 7, 0), ring=(6, 10, 8, -2), pinky=(8, 12, 9, -5), thumb=(-2, 8, 8, -4))
+ROOF = dict(index=(9, 13, 9, 2), middle=(11, 14, 10, 0), ring=(13, 15, 10, -1), pinky=(16, 16, 11, -3), thumb=(0, 10, 10, 0))
+UPR, UPL = (0, -.16, 1), (0, -.10, 1)
+HOLD = {
+    "shut": (lambda: P((-.20, .44, -.31), (-.95, .30, .04), UPR, BED), lambda: P((-.03, .49, -.095), (-.97, -.18, -.04), (-.12, .10, -1), ROOF, (.95, -.1, -.25))),
+    "cup": (lambda: P((-.20, .44, -.31), (-.95, .30, .04), UPR, BED), lambda: P((-.10, .45, -.395), (-.95, .22, -.03), UPL, UNDER)),
+    "low": (lambda: P((-.20, .46, -.42), (-.90, .40, .04), UPR, BED), lambda: P((-.10, .47, -.510), (-.95, .30, -.03), UPL, UNDER)),
+    "open": (lambda: P((-.20, .56, -.24), (-.80, .60, .02), UPR, BED), lambda: P((-.12, .58, -.305), (-.85, .50, -.03), UPL, UNDER)),
+    "raise": (lambda: P((-.20, .62, .02), (-.80, .60, .02), UPR, BED), lambda: P((-.12, .64, -.045), (-.85, .50, -.03), UPL, UNDER)),
+    "lay": (lambda: P((-.20, .80, -.44), (-.60, .80, -.08), UPR, BED), lambda: P((-.12, .82, -.510), (-.70, .70, -.10), UPL, UNDER)),
+}
+ASIDE = lambda: P((.34, .58, -.25), (-.90, .40, 0), (-.2, -1, .05), UNDER, (.9, -.2, -.5))  # the way from roof to floor goes round him
 
 
 def arms(keys, sides="LR", out=6, lead=5):
     """keys: [(seconds, pose)] held to the last key, over whatever the body is doing."""
     fr = [(T(t), n) for t, n in keys]
-    if sides == "LR":
-        posed.extend(fr)
     for s in sides:
-        ks = [(f + (1 if s == "R" else 0), POSE[n]()) for f, n in fr]
+        ks = []
+        for i, (f, n) in enumerate(fr):
+            if s == "L" and i and (fr[i - 1][1] == "shut") != (n == "shut") and {fr[i - 1][1], n} <= HOLD.keys():
+                ks.append(((fr[i - 1][0] + f) / 2, ASIDE()))
+            ks.append((f, HOLD[n]["RL".index(s)]() if n in HOLD else POSE[n]()))
         overlay(RIG, fr[0][0], fr[-1][0] + out, arm_track(RIG, s, ks, seed=fr[0][0] % 97), fade_in=lead, fade_out=out)
 
 
-def fingers(t0, t1, side, a, b):
-    """One finger after another, from the little finger to the thumb."""
-    f0, f1 = T(t0), T(t1)
-    overlay(RIG, f0, f1 + 1, lambda f: finger_basis(mix_hand(HANDS[a], HANDS[b], (f - f0) / (f1 - f0)), side), 1, 0)
-
-
 def palms(t):
-    """The middle of her two palms, measured from her feet's set."""
+    """Where he sits in her palm, measured from her feet's set."""
     S.frame_set(T(t))
-    q = sum((TARA.matrix_world @ TARA.pose.bones[f"middle.1.{s}"].head for s in "LR"), Vector()) / 2
+    q = TARA.matrix_world @ TARA.pose.bones["hand.R"].matrix @ firefly.SEAT @ Vector((0, 0, .015))
     k = min(range(6), key=lambda k: abs(q.x - O(k)[0]))
     return np.array(q - Vector(O(k)))
 
 
-def tap(times, side="R"):
-    """A fingertip that asks: are you there?"""
+def tap(times):
+    """Her thumb, on his side: are you there?"""
     fs = [T(t) for t in times]
 
     def fn(f):
-        v = sum(math.exp(-((f - q) / 1.5) ** 2) - .9 * math.exp(-((f - q + 3.2) / 1.7) ** 2) for q in fs)
-        return {f"index.1.{side}": rot("x", 26 * v), f"index.2.{side}": rot("x", 10 * v)}
+        v = sum(math.exp(-((f - q) / 1.6) ** 2) for q in fs)
+        return {"thumb.1.R": rot("x", 7 * v), "thumb.2.R": rot("x", 12 * v), "thumb.3.R": rot("x", 6 * v)}
     overlay(RIG, fs[0] - 8, fs[-1] + 8, fn, 3, 4, additive=True)
 
 
@@ -751,8 +763,6 @@ face("tender", T(85.9), .8, 12)
 gaze.append((list(O(2, .1, -.85, .66)), T(82.5), T(83.6)))
 gaze.append(("Jugnu", T(84.8), T(87.4)))
 arms([(84.6, "shut"), (85.0, "shut"), (86.3, "cup"), (95.4, "cup")], out=1, lead=0)
-for s in "LR":
-    fingers(85.0, 86.3, s, "grip", "cup")
 shine(84.9, .05)
 shine(86.4, .75)
 shine(92, .55)
@@ -879,7 +889,7 @@ curve(G["root"], "rotation_euler", [(f_, (math.radians(v), 0, 0)) for f_, v in n
 K.light_add(type="AREA", name="Amber", location=list(O(4, .9, -4.2, 1.9)), look_at=list(O(4, 0, -1.9, .9)), energy=26, size=1.2, color="#ff9a3a")
 extra[4].append(bpy.data.objects["Amber"])
 curve(bpy.data.objects["Amber"].data, "energy", [(1, 0), (T(135.5), 0)] + [(T(t), 24 + 12 * math.sin((t - 135) * 2.2)) for t in np.arange(135.6, 148.4, .4)])
-arms([(135.6, "near"), (136.2, "near"), (136.6, "shut"), (137.1, "shut"), (138.0, "open"), (138.7, "raise"), (148.5, "raise")], out=1, lead=0)
+arms([(135.6, "near"), (136.2, "near"), (136.6, "cup"), (137.1, "cup"), (138.0, "open"), (138.7, "raise"), (148.5, "raise")], out=1, lead=0)
 overlay(RIG, T(138.4), T(142.0), lambda f: {f"upper_arm.{s}": rot("x", .7 * math.sin(f * 1.9 + (s == "L"))) for s in "LR"}, 10, 6, additive=True)
 face("afraid", T(135.6), .7, 1)
 face("determined", T(136.8), .6, 8)
@@ -989,7 +999,7 @@ cam("dark", 5, 167, 169.4, [(167, (-1.38, AY + .62, 1.02), (0, AY + .42, .76)), 
 
 # ================================================================ 8. the lights come home
 GEM = Vector(O(5, 0, AY, ALT))
-TOP = GEM + Vector((0, .02, .134))
+TOP = GEM + Vector((0, .02, .108))
 gem.location = GEM
 gem.scale = (1.9,) * 3
 burst = T(173.2)
@@ -1061,14 +1071,16 @@ gaze.append((list(O(5, .1, AY - 3, 4)), T(173.3), T(178.8)))
 gaze.append(("Jugnu", T(178.9), T(182.6)))
 gaze.append((list(O(5, .6, AY - 1, 2.4)), T(182.7), END))
 shine(178.8, .8)
+shine(179.65, .22)  # so near her face, a little light is plenty
+shine(180.5, .25)
 shine(181.4, .8)
 shine(182.2, 2.2)
 for t in (179.8, 180.0, 180.2):
-    blinks((t,), .5, .07)
+    blinks((t,), .3, .07)
 S.frame_set(T(179.5))
-PALM = sum((TARA.matrix_world @ TARA.pose.bones[f"middle.1.{s}"].head for s in "LR"), Vector()) / 2 + Vector((0, 0, .055))
+PALM = TARA.matrix_world @ TARA.pose.bones["hand.R"].matrix @ firefly.SEAT.translation
 S.frame_set(T(180.0))
-NOSE = sum((TARA.matrix_world @ TARA.pose.bones[f"eye.{s}"].head for s in "LR"), Vector()) / 2 + Vector((0, -.085, -.045))
+NOSE = sum((TARA.matrix_world @ TARA.pose.bones[f"eye.{s}"].head for s in "LR"), Vector()) / 2 + Vector((0, -.085, -.068))
 
 
 def homecoming(f):
@@ -1103,29 +1115,27 @@ for i, (a, fn) in enumerate(spots):
     b = spots[i + 1][0] if i + 1 < len(spots) else END + 2
     pos += [(f, tuple(fn(f))) for f in range(a, b) if not any(T(p) + 12 < f < T(q) - 12 for p, q in ((12.9, 107), (107, 137), (137, 162)))]
 write_curves(R_, "location", [p[0] for p in pos], np.array([p[1] for p in pos]))
-for a, b in ((12.86, 107.7), (136.6, 162.0)):  # in her palms
-    K.hold_object(character="Tara", object="Jugnu", start=T(a), end=T(b), hand="both", blend=.12 if a < 20 else .4)
-c = R_.constraints.new("COPY_LOCATION")  # and on her shoulder, in the fold of the scarf
-c.name, c.target, c.subtarget = "shoulder", TARA, "upper_arm.L"
-for f, v in ((1, 0), (T(107.0), 0), (T(107.7), 1), (T(136.6), 1), (T(137.1), 0)):
-    c.influence = v
-    c.keyframe_insert("influence", frame=f)
+SHOULDER = firefly.perch(TARA, .094, -.004, ("Tara top", "Tara scarf"))
+# the shoulder comes second, so it takes over from the palm without ever letting him go
+for name, bone, at, spans in (("in her palm", "hand.R", firefly.SEAT, ((12.75, 12.87, 162.0, 162.4), (179.15, 179.27, 179.55, 179.68))), ("on her shoulder", "shoulder.L", SHOULDER, ((107.0, 107.7, 136.6, 137.1),))):
+    e = J.empty(f"Jugnu {name}", (0, 0, 0), TARA, .02)
+    e.parent_type, e.parent_bone = "BONE", bone
+    e.matrix_parent_inverse = Matrix.Translation((0, -RIG.length(bone), 0))  # a bone's children hang from its tip
+    e.matrix_basis = at
+    c = R_.constraints.new("COPY_TRANSFORMS")
+    c.name, c.target = name, e
+    pts = [(1, 0)] + [(T(t), v) for q in spans for t, v in zip(q, (0, 1, 1, 0))]
+    curve(R_, f'constraints["{name}"].influence', pts, "LINEAR")
 in_hand = lambda f: T(12.86) <= f < T(107.3) or T(136.9) <= f < T(162)  # noqa: E731
-rests = lambda f: T(11.6) <= f < T(173.2) or T(179.25) < f < T(179.6)  # noqa: E731
+HOPS = ((107.0, 107.65), (136.6, 137.05), (162.0, 162.35))  # palm to shoulder, back again, and onto the gem
+rests = lambda f: (T(11.6) <= f < T(173.2) and not any(T(a) <= f < T(b) for a, b in HOPS)) or T(179.25) < f < T(179.6)  # noqa: E731
 look = []
 for f in range(1, END + 1, 2):
     p, e = root_state(RIG, f)
-    facing = math.pi if f >= T(178.8) else 0 if f < T(12.6) else e[2] + (math.pi * .75 if in_hand(f) else .3)
-    look.append((f, (math.radians(-35 if in_hand(f) else 8 * math.sin(f * .2) * (not rests(f))), 0, facing)))
+    facing = math.pi if f >= T(178.8) else 0 if f < T(12.6) else e[2] + .3
+    look.append((f, (math.radians(8 * math.sin(f * .2) * (not rests(f))), 0, facing)))
 curve(R_, "rotation_euler", look, "LINEAR")
-curve(R_, '["flap"]', [(f, float(not rests(f)) if not T(9.9) < f < T(10.2) else .1) for f in range(1, END + 1)], "CONSTANT")
-rise_ = {"shut": .010, "cup": .040, "open": .042, "raise": .042, "lay": .040, "laid": .040, "near": .034, "low": .040}
-lift = [(1, 0), (T(12.8), 0)] + sorted({f: rise_[n] for f, n in posed if in_hand(f) and n in rise_}.items()) + [(T(107.0), .05), (T(107.7), .066), (T(136.6), .066), (T(137.1), .042), (T(162), .040), (T(162.4), 0)]
-lift = sorted(dict(lift).items())
-curve(R_, "scale", [(f, (1.0 - .45 * smooth(.036, .012, v) if in_hand(f) and v else 1.0,) * 3) for f, v in lift], "LINEAR")  # tucked in when the hands close
-curve(bug.body, "location", [(f, (0, 0, v)) for f, v in lift], "LINEAR")
-for w_, s in zip(bug.wings, (-1, 1)):
-    curve(w_, "location", [(f, (s * .0038, .0025, .0125 + v)) for f, v in lift], "LINEAR")
+bug.act(range(1, END + 1), [float(not rests(f)) if not T(9.9) < f < T(10.2) else .2 for f in range(1, END + 1)])
 base.sort(key=lambda q: q[0])
 fr = np.arange(1, END + 1)
 power = np.interp(fr, [q[0] for q in base], [q[1] for q in base])

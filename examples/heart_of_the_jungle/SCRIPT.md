@@ -286,7 +286,7 @@ Times are minutes, seconds and tenths, counted from the first frame. Camera heig
 
 **Camera.** Medium, 40 mm, 0.95 m, side on. Still.
 
-**Picture.** 1:44.8 She tries a foot on the first stone with her hands at her chest. It tips. She wobbles, snatches the foot back. 1:46.0 She looks at her closed hands. She understands, and doesn't like it. 1:46.8 She lifts him to her shoulder and opens. He crawls into a fold of the scarf and holds on by himself. 1:48.0 Slowly, she puts out both arms.
+**Picture.** 1:44.8 She tries a foot on the first stone with her hands at her chest. It tips. She wobbles, snatches the foot back. 1:46.0 She looks at her closed hands. She understands, and doesn't like it. 1:46.8 She lifts him to her shoulder and opens. One short hop, and he settles by the fold of the scarf and holds on by himself. 1:48.0 Slowly, she puts out both arms.
 
 **Sound.** 1:45.0 STONE grinding on air. 1:46.8 A shy flutter of wings. 1:48.0 Drums, far away, one stroke a second.
 
