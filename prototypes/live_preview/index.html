@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live preview test</title>
+<style>
+  body { margin: 0; background: #0b1417; color: #dfe9e8; font: 14px/1.45 system-ui, sans-serif; overflow: hidden }
+  #view { position: fixed; inset: 0 0 58px; display: grid; place-items: center }
+  canvas { display: block }
+  #bar { position: fixed; inset: auto 0 0; height: 58px; display: flex; align-items: center; gap: 14px; padding: 0 16px; background: #12201f; box-sizing: border-box }
+  button { font: inherit; color: inherit; background: #24403c; border: 0; border-radius: 6px; padding: 7px 14px; min-width: 74px; cursor: pointer }
+  button:hover { background: #2f534e } :focus-visible { outline: 2px solid #ffc861; outline-offset: 2px }
+  #seek { flex: 1; min-width: 80px; accent-color: #ffc861 }
+  label { white-space: nowrap; cursor: pointer }
+  #info { position: fixed; top: 10px; left: 12px; background: #0b1417c9; padding: 8px 12px; border-radius: 6px; white-space: pre; font-variant-numeric: tabular-nums }
+</style>
+<div id="view"></div>
+<div id="info" role="status">Loading the jungle…</div>
+<div id="bar">
+  <button id="play">Pause</button>
+  <input id="seek" type="range" min="0" value="0" step="1" aria-label="Frame">
+  <label><input type="checkbox" id="cull" checked> Skip what the camera can't see</label>
+  <label><input type="checkbox" id="lod" checked> Lighter far plants</label>
+  <label><input type="checkbox" id="all"> Whole film's jungle</label>
+  <label><input type="checkbox" id="free"> Free camera</label>
+</div>
+<script type="importmap">{"imports": {"three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/"}}</script>
+<script type="module" src="./player.js"></script>
+</html>
