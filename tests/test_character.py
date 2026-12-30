@@ -247,3 +247,30 @@ def test_full_hand_stays_still(kf, mira):
     assert carrying(Rig(bpy.data.objects[mira]).arm, 10, 50) == {"L"}
     kf.hold_object(character=mira, object="Cup", start=1, end=20, hand="R", blend=0)
     assert "R" not in carrying(Rig(bpy.data.objects[mira]).arm, 30, 50)
+
+
+def test_lids_stay_outside_the_eye_all_through_a_blink(kf):
+    import bpy
+    from mathutils import Vector
+
+    kf.character_stylized(name="Lids", age="child")
+    face = bpy.data.objects["Lids face"]
+    k = face.data.shape_keys.key_blocks
+    assert not [n for n in kf.face_set(character="Lids", expression="happy")["set"] if n.startswith("_")]
+
+    def co(n):
+        return np.array([v.co for v in k[n].data])
+
+    base, shut, arc = co("Basis"), co("blink.L"), co("_arc.L")
+    moved = np.linalg.norm(shut - base, axis=1) > 1e-3
+    assert np.abs(arc - base)[moved].max() > 1e-3
+    for t in (.25, .5, .75):
+        kf.face_set(character="Lids", values={"blink": t})
+        bpy.context.view_layer.update()
+        assert abs(k["_arc.L"].value - 4 * t * (1 - t)) < .01
+    # half way, the lid edge is as far from the eye's centre as when it is open or shut
+    eye = bpy.data.objects["Lids eye.L"]
+    c = np.array(face.matrix_world.inverted() @ eye.matrix_world @ (sum((Vector(b) for b in eye.bound_box), Vector()) / 8))
+    d = lambda p: np.linalg.norm(p[moved] - c, axis=1).min()
+    half = (base + shut) / 2 + (arc - base)
+    assert d(half) > min(d(base), d(shut)) * .97 > d((base + shut) / 2)

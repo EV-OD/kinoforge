@@ -364,7 +364,10 @@ class Head:
         return c + np.array([0, p["eye_size"] * .66, 0])
 
     def lids(self, s: int) -> list[Part]:
-        """Upper and lower lid shells plus lashes. Materials: 0 skin, 3 lashes."""
+        """Upper and lower lid shells plus lashes. Materials: 0 skin, 3 lashes.
+
+        Shape keys move in straight lines, which would cut through the eyeball half way, so `_arc` pushes the lids out mid-blink.
+        """
         p = self.p
         c, r = self.eye_center(s), p["eye_size"]
         n, m = 30, 12
@@ -398,7 +401,8 @@ class Head:
             lash = []
             part.keys = {f"blink.{'L' if s > 0 else 'R'}": (shell(shut, far, R, .045) - b).reshape(-1, 3),
                          f"squint.{'L' if s > 0 else 'R'}": (shell(sq, far, R, .045) - b).reshape(-1, 3),
-                         "eyes_wide": (shell(wide, far, R, .045) - b).reshape(-1, 3)}
+                         "eyes_wide": (shell(wide, far, R, .045) - b).reshape(-1, 3),
+                         f"_arc.{'L' if s > 0 else 'R'}": (shell((edge + shut) / 2, far, R, .045) - (b + shell(shut, far, R, .045)) / 2).reshape(-1, 3)}
             t = np.repeat(np.linspace(0, 1, m), n)
             part.tint = np.stack([.25 * smooth(.5, 0, t), .0 * t, .35 * smooth(.35, .1, t), np.ones(len(t))], -1)
             if name == "lo":
@@ -414,7 +418,8 @@ class Head:
             if name == "up" or p.get("lower_lash"):
                 lash = line(edge)
                 lash.keys = {f"blink.{'L' if s > 0 else 'R'}": line(shut).v - lash.v,
-                             f"squint.{'L' if s > 0 else 'R'}": line(sq).v - lash.v, "eyes_wide": line(wide).v - lash.v}
+                             f"squint.{'L' if s > 0 else 'R'}": line(sq).v - lash.v, "eyes_wide": line(wide).v - lash.v,
+                             f"_arc.{'L' if s > 0 else 'R'}": line((edge + shut) / 2).v - (lash.v + line(shut).v) / 2}
                 out.append(lash)
         return out
 

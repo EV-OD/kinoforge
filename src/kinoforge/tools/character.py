@@ -89,6 +89,14 @@ def build_mesh(name: str, part: Part, mats: list, arm=None):
             kb.value = 0
             kb.slider_min = -.5
             kb.slider_max = 1.5
+        for k in part.keys:
+            if k.startswith("_arc."):
+                d = o.data.shape_keys.key_blocks[k].driver_add("value").driver
+                x = d.variables.new()
+                x.name = "b"
+                x.targets[0].id_type, x.targets[0].id = "KEY", o.data.shape_keys
+                x.targets[0].data_path = f'key_blocks["blink.{k[-1]}"].value'
+                d.expression = "4 * max(0, min(1, b)) * (1 - max(0, min(1, b)))"
     if arm:
         o.parent = arm
     return o
@@ -761,7 +769,7 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
     bpy.context.scene.frame_current = old_active
     update()
     return {"character": name, "height": H, "objects": [o.name for o in made], "bones": len(arm.data.bones),
-            "face_controls": list(face_o.data.shape_keys.key_blocks.keys())[1:], "head_center": [round(float(x), 3) for x in hw((0, 0, .5))],
+            "face_controls": [k for k in face_o.data.shape_keys.key_blocks.keys()[1:] if k[0] != "_"], "head_center": [round(float(x), 3) for x in hw((0, 0, .5))],
             "next": "face_set, look_at, speak, walk_to, gesture, perform"}
 
 
@@ -794,7 +802,7 @@ def face_rig(name: str):
 
 
 def face_keys(arm) -> dict:
-    return {k.name: k for k in obj(arm["kf_face"]).data.shape_keys.key_blocks[1:]}
+    return {k.name: k for k in obj(arm["kf_face"]).data.shape_keys.key_blocks[1:] if not k.name.startswith("_")}
 
 
 def spread(values: dict, blocks: dict) -> dict:
