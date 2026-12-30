@@ -96,7 +96,7 @@ Times are minutes, seconds and tenths, counted from the first frame. Camera heig
 
 **Picture.** 0:27.0 Tara, seven, looking down into her hands. Brows drawn up in the middle. His glow makes a small warm sun on her chin. 0:28.0 She speaks to him as you would to someone in a sickbed. 0:29.6 He blinks once. The gap before it is a little too long. 0:30.4 She hears that gap. Her jaw sets, and her fingers fold over him, one, two, three, four. The sun on her chin goes out. 0:32.0 She raises her eyes to the trees. She swallows. We see it in the scarf.
 
-**Sound.** 0:28.0 TARA, low: "Hold on, Jugnu." 0:29.6 One faint chime. 0:31.0 TARA, to herself as much as to him: "I've got you." 0:32.4 A single low piano note that belongs to the jungle.
+**Sound.** 0:28.0 TARA, low: "Hold on, Jugnu. Hold on." 0:29.6 One faint chime. 0:31.0 TARA, to herself as much as to him: "I've got you." 0:32.4 A single low piano note that belongs to the jungle.
 
 **Cut.** On the swallow.
 
@@ -528,7 +528,7 @@ Two silences do the heaviest work in the film. Keep them empty.
 | Who | At | Line |
 |---|---|---|
 | Narrator | 0:20.4 | When the Heart of the Jungle falls asleep, the lights go out. One by one. |
-| Tara | 0:28.0 | Hold on, Jugnu. |
+| Tara | 0:28.0 | Hold on, Jugnu. Hold on. |
 | Tara | 0:31.0 | I've got you. |
 | Tara | 0:48.4 | Shh. |
 | Tara | 1:17.2 | Let go! Let me go! |

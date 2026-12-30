@@ -348,6 +348,7 @@ class Snapper:
             kit.mat("Snapper teeth", "#e9ddb0", .28, subsurface=.2, coat=.5)
             kit.glow("Snapper spots", "#ff7ab0", 1.3)
         M = [bpy.data.materials[n] for n in ("Snapper skin", "Snapper mouth", "Snapper teeth", "Snapper spots")] + [plant_material("Plant heart leaf")]
+        self.size = size
         self.root = empty(f"Snapper {i}", loc)
         self.root.rotation_euler.z = heading
         q = np.linspace(0, 1, 14)[:, None]
@@ -587,8 +588,12 @@ class Firefly:
             p = Part.join([blade((0, 0, 0), (s, .55, .45), 2.3 * R, .62 * R, .1, .05, n=9), blade((0, .2 * R, 0), (s, 1.3, .1), 1.7 * R, .48 * R, .1, .05, n=9)])
             w = build_mesh(f"Jugnu wing {s}", p, [wing], root)
             w.location = (s * .15 * R, .1 * R, .5 * R)
+            root["flap"] = 1.0  # 0 = folded
             d = w.driver_add("rotation_euler", 1).driver
-            d.expression = f"{s} * (.25 + .55 * sin(frame * 2.4))"
+            q = d.variables.new()
+            q.name, q.type = "flap", "SINGLE_PROP"
+            q.targets[0].id, q.targets[0].data_path = root, '["flap"]'
+            d.expression = f"{s} * (.25 + .55 * flap * sin(frame * 2.4))"
             self.wings.append(w)
             w.visible_shadow = False
         self.body.visible_shadow = False

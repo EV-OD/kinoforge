@@ -20,7 +20,7 @@ description: Pick and direct voices in any language, find music and effects, and
 
 - `sound_search query=calm kind=music` looks in the built-in library. `source=commons` searches Wikimedia Commons. `source=openverse` allows 10 searches a day.
 - `sound_add id=... volume=0.3 fade_in=1 fade_out=2`. Keep music 8 to 12 dB under speech.
-- `sound_make kind=whoosh start=2.4` makes effects from nothing: whoosh, riser, impact, sparkle, chime, pop, click, wind, rain, ocean, fire, thunder, heartbeat, footsteps, crickets, laser.
+- `sound_make kind=whoosh start=2.4` makes effects from nothing: whoosh, riser, impact, sparkle, chime, pop, click, wind, rain, ocean, fire, thunder, heartbeat, footsteps, crickets, laser, tick, creak, grind, rip, snap, knock, wings, breath, drop, rustle, rattle, pluck, bell (`pitch` in semitones; bell and pluck can play a tune).
 - `sound_import` adds the user's own file and records its licence.
 
 Before a film is shared, run `rights_check`, replace what is not allowed, and put its credits in the film. Clone a voice only with the speaker's permission.

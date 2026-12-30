@@ -235,21 +235,25 @@ def sound_search(query: str = "", kind: Literal["any", "music", "effect"] = "any
 
 
 @tool("audio")
-def sound_make(kind: Literal["whoosh", "riser", "impact", "sparkle", "chime", "pop", "click", "wind", "rain", "ocean", "fire", "thunder", "heartbeat", "footsteps", "crickets", "laser"],
-               seconds: float | None = None, seed: int = 0, start: float | None = None, volume: float = 1) -> dict:
+def sound_make(kind: Literal["whoosh", "riser", "impact", "sparkle", "chime", "pop", "click", "wind", "rain", "ocean", "fire", "thunder", "heartbeat", "footsteps", "crickets", "laser",
+                             "tick", "creak", "grind", "rip", "snap", "knock", "wings", "breath", "drop", "rustle", "rattle", "pluck", "bell"],
+               seconds: float | None = None, seed: int = 0, start: float | None = None, volume: float = 1, pitch: float = 0) -> dict:
     """Generate a sound effect: yours to use anywhere, no licence needed. Ambiences (wind, rain, ocean, fire, crickets) loop without a seam.
 
     seed: another take
+    pitch: semitones up or down, -36 to 24; bell and pluck play tunes this way (bell 0 = A5, pluck 0 = A4)
     start: also place it on the timeline at this second
     """
     if seconds is not None and not .05 <= seconds <= 120:
         raise ToolError("seconds must be between 0.05 and 120")
+    if not -36 <= pitch <= 24:
+        raise ToolError("pitch must be between -36 and 24 semitones")
     import wave
 
-    i = f"made-{kind}-{seconds or 'std'}-{seed}"
+    i = f"made-{kind}-{seconds or 'std'}-{seed}" + (f"-{pitch:+g}" if pitch else "")
     p = user_dir("sounds") / f"{i}.wav"
     if not p.exists():
-        x = sfx.make(kind, seconds, seed)
+        x = sfx.make(kind, seconds, seed, pitch)
         with wave.open(str(p), "wb") as w:
             w.setparams((2, 2, sfx.SR, 0, "NONE", ""))
             w.writeframes((x * 32767).astype("<i2").tobytes())

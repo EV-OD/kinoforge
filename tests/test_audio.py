@@ -149,9 +149,20 @@ def test_sound_library(kf, tmp_path, monkeypatch):
 def test_made_effects(kind):
     y = sfx.make(kind, seed=1)
     assert np.isfinite(y).all() and .7 < np.abs(y).max() <= .81
-    assert not np.array_equal(y, sfx.make(kind, seed=2)) or kind in ("chime", "pop", "heartbeat", "laser")
+    assert not np.array_equal(y, sfx.make(kind, seed=2)) or kind in ("chime", "pop", "heartbeat", "laser", "bell", "drop")
     if sfx.KINDS[kind][2]:  # an ambience joins its own start as smoothly as it runs
         assert np.abs(y[0] - y[-1]).max() <= np.abs(np.diff(y, axis=0)).max() * 1.05
+
+
+def test_pitch_moves_the_note_not_the_length():
+    def note(y):
+        f = np.abs(np.fft.rfft(y[:, 0] * np.hanning(len(y))))
+        return f.argmax() * sfx.SR / len(y)
+
+    a, b = sfx.make("bell"), sfx.make("bell", pitch=-12)
+    assert abs(note(a) - 880) < 5 and abs(note(b) - 440) < 5
+    assert abs(len(a) - len(b)) < sfx.SR * 1.2  # the room rings on longer, the note itself does not
+    assert abs(note(sfx.make("pluck")) - 440) < 8
 
 
 def test_made_effect_on_timeline(kf):

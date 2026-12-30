@@ -164,15 +164,137 @@ def laser(d, r):
     return np.sign(np.sin(2 * np.pi * np.cumsum(180 + 2400 * np.exp(-t * 9 / d)) / SR)) * np.exp(-t * 4 / d) * .6
 
 
+def tick(d, r):
+    """A cooling lamp, a fingertip on wood."""
+    t = _t(d)
+    return np.sin(2 * np.pi * r.uniform(2300, 2700) * t) * np.exp(-t * 130) + np.sin(2 * np.pi * 820 * t) * np.exp(-t * 90) * .5 + _noise(len(t), r, 2000, 9000) * np.exp(-t * 700) * .5
+
+
+def _rub(d, r, f0, f1, rough):
+    """Stick and slip: a train of tiny jerks through a hollow body."""
+    n = int(d * SR)
+    f = np.interp(np.arange(n), [0, n * .6, n], [f0, f1, f0 * .9]) * (1 + .25 * _slow(n, r, 9, -1, 1))
+    ph = np.cumsum(f) / SR
+    x = np.zeros(n)
+    hit = np.flatnonzero(np.diff(np.floor(ph)))
+    x[hit] = r.uniform(1 - rough, 1, len(hit))
+    t = _t(.06)
+    body = sum(a * np.sin(2 * np.pi * q * t) * np.exp(-t * k) for q, a, k in ((310, 1, 90), (720, .8, 120), (1480, .5, 170), (2900, .2, 260)))
+    m = n + len(t)
+    y = np.fft.irfft(np.fft.rfft(x, m) * np.fft.rfft(body, m), m)[:n]
+    return y * np.sin(np.pi * np.linspace(0, 1, n)) ** .6
+
+
+def creak(d, r):
+    return _rub(d, r, 26, 62, .7)
+
+
+def grind(d, r):
+    """Stone on stone."""
+    n = int(d * SR)
+    return _rub(d, r, 38, 30, .95) * .5 + _noise(n, r, 35, 420, -.5) * _slow(n, r, 11, .1, 1) * np.sin(np.pi * np.linspace(0, 1, n)) ** .5
+
+
+def rip(d, r):
+    n = int(d * SR)
+    x = _noise(n, r, 900, 9000, -.1) * np.linspace(.4, 1, n) * .4
+    for i in np.sort(r.random(int(d * 160))) * d:
+        t = _t(.012)
+        _put(x, _noise(len(t), r, 700, 8000) * np.exp(-t * 420) * r.uniform(.4, 1), i)
+    return x
+
+
+def snap(d, r):
+    """Jaws: wood, wet leather and a thud."""
+    t = _t(d)
+    x = _noise(len(t), r, 500, 7000, -.2) * np.exp(-t * 85) + np.sin(2 * np.pi * np.cumsum(58 + 130 * np.exp(-t * 28)) / SR) * np.exp(-t * 13) * 1.1
+    for i in range(6):
+        u = _t(.04)
+        _put(x, np.sin(2 * np.pi * r.uniform(700, 1700) * u) * np.exp(-u * 150) * .5, .004 + i * r.uniform(.004, .009))
+    return x
+
+
+def knock(d, r):
+    """A slow heavy blow on the ground."""
+    t = _t(d)
+    return np.sin(2 * np.pi * np.cumsum(46 + 50 * np.exp(-t * 30)) / SR) * np.exp(-t * 7) + np.sin(2 * np.pi * 138 * t) * np.exp(-t * 15) * .5 + _noise(len(t), r, 100, 1600, -.4) * np.exp(-t * 38) * .5
+
+
+def wings(d, r):
+    """A small soft purr, never quite even."""
+    n = int(d * SR)
+    ph = np.cumsum(58 + 9 * _slow(n, r, 3, -1, 1)) / SR
+    return (np.sin(2 * np.pi * ph) + .5 * np.sin(4 * np.pi * ph) + .25 * np.sin(6 * np.pi * ph) + _noise(n, r, 300, 3000, -.4) * .5 * (.5 + .5 * np.sin(2 * np.pi * ph))) * _slow(n, r, 4, .5, 1) * np.minimum(1, np.minimum(np.arange(n), n - np.arange(n)) / (.05 * SR))
+
+
+def breath(d, r):
+    t = _t(d)
+    return _sweep(len(t), r, 700 + 900 * np.sin(np.pi * t / d), .7) * np.sin(np.pi * t / d) ** 1.6
+
+
+def drop(d, r):
+    t = _t(d)
+    return np.sin(2 * np.pi * np.cumsum(620 + 1500 * np.minimum(1, t / .09) ** 2) / SR) * np.exp(-t * 26) * np.minimum(1, t / .004)
+
+
+def rustle(d, r):
+    """Leaves: many small dry touches."""
+    x = np.zeros(int(d * SR))
+    for i in r.random(int(d * 55)):
+        t = _t(.05)
+        _put(x, _noise(len(t), r, 1200, 9000, -.1) * np.exp(-t * r.uniform(70, 260)) * r.random() ** 1.6, i * (d - .05))
+    return x * np.sin(np.pi * np.linspace(0, 1, len(x))) ** .5
+
+
+def rattle(d, r):
+    """Beads poured on wood, faster and faster."""
+    x = np.zeros(int(d * SR))
+    at = 0.0
+    while at < d - .06:
+        t = _t(.05)
+        f = r.uniform(1500, 3200)
+        _put(x, np.sin(2 * np.pi * f * t) * np.exp(-t * 190) * r.uniform(.4, 1), at)
+        at += max(.012, .25 * (1 - at / d) ** 2.2) * r.uniform(.7, 1.3)
+    return x
+
+
+def pluck(d, r):
+    """One string of a harp."""
+    f, n = 440.0, int(d * SR)
+    k = int(SR / f)
+    b = r.standard_normal(k)
+    b = np.convolve(np.pad(b, 3, "wrap"), np.ones(7) / 7, "valid")[:k]
+    b = b / np.abs(b).max() + 1.6 * np.sin(2 * np.pi * np.arange(k) / k)  # the string's own note leads
+    x = np.zeros(n)
+    for i in range(0, n, k):
+        m = min(k, n - i)
+        x[i:i + m] = b[:m]
+        b = .498 * (b + np.roll(b, 1))
+    return x
+
+
+def bell(d, r):
+    """A single small glass note, A5."""
+    t = _t(d)
+    return _bell(t, 880, 4.2 / d, ((1, 1), (2.0, .25), (2.76, .28), (5.4, .10))) * np.minimum(1, t / .003)
+
+
 KINDS = {  # name -> (maker, usual seconds, loops, room)
     "whoosh": (whoosh, .7, 0, .1), "riser": (riser, 3, 0, .2), "impact": (impact, 2, 0, .3), "sparkle": (sparkle, 1.8, 0, .4), "chime": (chime, 2.2, 0, .35), "pop": (pop, .2, 0, 0),
     "click": (click, .08, 0, 0), "wind": (wind, 12, 1, 0), "rain": (rain, 12, 1, 0), "ocean": (ocean, 24, 1, 0), "fire": (fire, 10, 1, 0), "thunder": (thunder, 5, 0, .4), "heartbeat": (heartbeat, 5.16, 0, .1),
     "footsteps": (footsteps, 4, 0, .08), "crickets": (crickets, 12, 1, 0), "laser": (laser, .4, 0, .1),
+    "tick": (tick, .12, 0, .1), "creak": (creak, 1.2, 0, .15), "grind": (grind, 2, 0, .2), "rip": (rip, .5, 0, .05), "snap": (snap, .5, 0, .15), "knock": (knock, .9, 0, .35), "wings": (wings, 2, 0, 0),
+    "breath": (breath, 1.2, 0, .1), "drop": (drop, .25, 0, .3), "rustle": (rustle, 1.5, 0, .05), "rattle": (rattle, 1.5, 0, .1), "pluck": (pluck, 1.8, 0, .3), "bell": (bell, 2.4, 0, .4),
 }
 
 
-def make(kind: str, seconds: float | None = None, seed: int = 0) -> np.ndarray:
-    """Stereo samples, peak 0.8. Ambiences loop without a seam."""
+def make(kind: str, seconds: float | None = None, seed: int = 0, pitch: float = 0) -> np.ndarray:
+    """Stereo samples, peak 0.8. Ambiences loop without a seam. pitch: semitones, the length stays."""
+    if pitch:
+        q = 2 ** (pitch / 12)
+        x = make(kind, (seconds or KINDS[kind][1]) * q, seed)
+        at = np.arange(int(len(x) / q)) * q
+        return np.stack([np.interp(at, np.arange(len(x)), x[:, c]) for c in range(2)], 1)
     fn, d, loops, room = KINDS[kind]
     d = seconds or d
     cross = min(1.5, d / 4) if loops else 0
