@@ -67,6 +67,28 @@ function play(on = !vp.playing) {
   };
   tick();
 }
+// The timeline preview is silent and skips frames to keep up. This makes a real clip, with sound, and plays it.
+let watched = null;
+async function watch(b) {
+  play(false);
+  const { playhead, ...e } = S.edit, live = e.strips.some((s) => /scene/i.test(s.type)), key = JSON.stringify([S.project, e]);
+  if (live || watched?.key !== key) {
+    b.disabled = true; b.textContent = "Preparing";
+    let j = await run("render_video", { quality: live ? "draft" : "good" });
+    while (j?.state === "running") {
+      await new Promise((r) => setTimeout(r, 500));
+      j = (await run("render_status", { id: j.id }))?.[0];
+      if (j?.frames_total) b.textContent = `Preparing ${Math.round(100 * j.frames_done / j.frames_total)}%`;
+    }
+    b.disabled = false; b.textContent = "Watch";
+    if (j?.state !== "done") { if (j) toast(j.error ?? "Could not prepare the film", true); return; }
+    watched = { key, path: j.output };
+  }
+  const v = h("video", { controls: true, autoplay: true, class: "watch", src: `/media?path=${encodeURIComponent(watched.path)}` });
+  const d = dialog("Watch", v);
+  v.addEventListener("loadedmetadata", () => { v.currentTime = Math.min(Math.max(0, ((vp.frame ?? 1) - 1) / fps()), Math.max(0, v.duration - 1)); }, { once: true });
+  (d ?? v.closest("dialog"))?.addEventListener("close", () => v.pause());
+}
 const clock = (f) => { const t = Math.max(0, (f - 1) / fps()), p = (n) => String(Math.floor(n)).padStart(2, "0"); return `${p(t / 60)}:${p(t % 60)}:${p(Math.round((t % 1) * fps()) % Math.round(fps()))}`; };
 function drawTime() {
   const e = $("#clock"); if (!e) return;
@@ -266,7 +288,7 @@ function drawBottom() {
   if (bottomKind !== kind) {
     bottomKind = kind;
     const zoom = h("input", { type: "range", min: 0, max: 100, value: 0, style: "width:110px", "aria-label": "Timeline zoom", oninput: () => bottom.zoom(+zoom.value / 100) });
-    const tools_ = kind === "edit" ? [h("button", { title: "Split at playhead (S)", onclick: split }, "Split"), h("button", { onclick: () => removeStrip(true) }, "Delete")] : [h("button", { title: "Key the selection (I)", onclick: keySelected }, "Key selection"), h("span", { class: "dim" }, "Drag a key to move it, double-click to delete it")];
+    const tools_ = kind === "edit" ? [h("button", { title: "Play the film smoothly, with sound", onclick: (e) => watch(e.currentTarget) }, "Watch"), h("button", { title: "Split at playhead (S)", onclick: split }, "Split"), h("button", { onclick: () => removeStrip(true) }, "Delete")] : [h("button", { title: "Key the selection (I)", onclick: keySelected }, "Key selection"), h("span", { class: "dim" }, "Drag a key to move it, double-click to delete it")];
     B.replaceChildren(h("div", { class: "tbar" }, h("button", { id: "play", title: "Play or pause (Space)", onclick: () => play() }, "Play"), h("button", { onclick: () => goto(range()[0]) }, "To start"), h("span", { class: "time", id: "clock" }), ...tools_, h("span", { class: "grow" }), h("span", { class: "dim" }, "Zoom"), zoom), h("div", { class: "tracks" }));
     const o = { el: B.lastChild, goto, state: () => S, range, fps };
     bottom = kind === "edit" ? stripTimeline({ ...o, select: (strip) => remember({ strip }) }) : keyTimeline(o);

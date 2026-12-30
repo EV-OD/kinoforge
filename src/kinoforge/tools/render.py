@@ -137,13 +137,13 @@ QUALITY = {"draft": (.5, "VERYLOW", "REALTIME", 8), "good": (1, "HIGH", "GOOD", 
 
 
 @tool("render", mutates=False)
-def render_video(path: str, source: str = "edit", start: int | None = None, end: int | None = None,
+def render_video(path: str | None = None, source: str = "edit", start: int | None = None, end: int | None = None,
                  quality: Literal["draft", "good", "master"] = "good", engine_name: Literal["eevee", "cycles", "workbench"] | None = None,
                  samples: int | None = None, codec: Literal["h264", "h265", "av1", "prores", "webm"] | None = None,
                  wait: bool = False) -> dict:
     """Render a video or image sequence in the background. Poll render_status with the returned id.
 
-    path: .mp4 .mov (ProRes) .mkv .webm, or a pattern like frames/shot_####.png / .exr
+    path: .mp4 .mov (ProRes) .mkv .webm, or a pattern like frames/shot_####.png / .exr. Leave it out for a preview kept in the cache
     source: "edit" (video timeline), "scene" (current) or a scene name
     start: first frame
     end: last frame
@@ -151,6 +151,7 @@ def render_video(path: str, source: str = "edit", start: int | None = None, end:
     wait: block until finished
     """
     s, seq = video_scene(source)
+    path = path or str(engine.cache / f"watch-{time.time_ns()}.mp4")
     ext = Path(path).suffix.lower()
     if ext not in FORMATS and ext not in STILLS:
         raise ToolError(f"Unknown output '{ext}'. Use {' '.join([*FORMATS, *STILLS])}")

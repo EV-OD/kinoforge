@@ -462,3 +462,12 @@ def test_extend(kf, tmp_path):
     assert len(kf.skill_read()) >= 8
     kf.editor_set(workspace="edit", message="hi")
     assert kf.editor_get()["workspace"] == "edit"
+
+
+def test_preview_clip_needs_no_path(kf):
+    from kinoforge.core.engine import engine
+
+    kf.video_setup(width=64, height=36, fps=24)
+    kf.video_add_color(color="#ff0000", duration=.25)
+    r = kf.render_video(wait=True)
+    assert r["state"] == "done" and str(engine.cache) in r["output"]
