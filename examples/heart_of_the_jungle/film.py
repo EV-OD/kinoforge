@@ -1235,6 +1235,7 @@ K.comp_effect(effect="bloom", amount=.62, size=.6)
 K.comp_effect(effect="vignette", amount=.28)
 K.tone_map(transform="AgX", look="Medium High Contrast", exposure=.95, temperature=6500)
 S.render.use_motion_blur = False
+S.eevee.shadow_resolution_scale = .5  # with 10 samples: nearly twice as fast, only a faint grain in dark cloth
 S.frame_start, S.frame_end = 1, END
 print(json.dumps(marks))
 print("seconds", round(END / FPS, 1))

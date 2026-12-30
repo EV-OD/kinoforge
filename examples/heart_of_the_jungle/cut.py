@@ -22,7 +22,7 @@ def finish(K, S, out: Path, m: dict, black: list, fps: int, voices: dict, args: 
         K.video_delete(names=["Film"])
         K.video_import(path=str(picture), start=0, name="Film", audio=False)
     elif "sound" not in args:
-        print(K.video_bake_scene(name="Film", path=str(picture), samples={"preview": 3, "draft": 5, "master": 20}[look], quality=look))
+        print(K.video_bake_scene(name="Film", path=str(picture), samples={"preview": 3, "draft": 5, "master": 10}[look], quality=look))
     for i, (a, b) in enumerate(black):
         K.video_add_color(color="#000000", start=a, duration=b - a, name=f"Dark {i}")
     K.video_fade(name="Dark 0", fade_out=.7)
