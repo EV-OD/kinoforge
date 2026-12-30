@@ -479,7 +479,7 @@ spots.append((T(9.2), last_one))
 stand(0, 0, 4.6, 9.2, 12.5)
 place(0, 0, 1.6, 0, T(12.6))
 K.idle(character="Tara", start=T(12.6), end=T(33.6), energy=.45)
-arms([(12.6, "low"), (12.65, "low"), (12.85, "cup"), (13.5, "cup"), (16.6, "cup"), (17.0, "shut"), (17.4, "shut")], out=3, lead=0)
+arms([(12.6, "low"), (12.65, "low"), (12.85, "cup"), (13.5, "cup"), (16.2, "cup"), (17.0, "shut"), (17.4, "shut")], out=3, lead=0)
 cam("last one", 0, 9.2, 12.6, [(9.2, (.28, .62, 1.28), (0, 1.34, 1.23)), (10.9, (.26, .60, 1.16), (0, 1.34, 1.13)), (12.6, (.25, .60, 1.02), (0, 1.34, 1.01))], 82, "Jugnu", 2.0, key=.12)
 HP = palms(14)
 cam("caught", 0, 12.6, 17.4, [(12.6, HP + (.16, -.50, .17), HP + (-.01, 0, .01)), (17.4, HP + (.15, -.48, .17), HP + (-.01, 0, .01))], 58, "Jugnu", 2.4, key=.35, breath=.2)
@@ -1157,7 +1157,8 @@ for m in bpy.data.materials:
 
 # everything has its path now, so eyes can follow it
 for target, a, b in gaze:
-    K.look_at(character="Tara", target=target, start=int(a), end=int(b))
+    b = int(b) - any(int(b) == c for c, _ in cuts)  # on the cut itself she is already in the next shot
+    K.look_at(character="Tara", target=target, start=int(a), end=b)
 
 # a soft light that travels with her, on the camera's side but off to one side of the lens
 K.light_add(type="AREA", name="Key", location=[0, 0, 2], energy=1, size=1.1, color="#ffe3c8")
@@ -1234,6 +1235,9 @@ K.spring_bones(character="Tara", start=1, end=END)
 K.comp_effect(effect="bloom", amount=.62, size=.6)
 K.comp_effect(effect="vignette", amount=.28)
 K.tone_map(transform="AgX", look="Medium High Contrast", exposure=.95, temperature=6500)
+b = bpy.data.objects["Beam 5 0.0 -4.0"]  # the last camera move would back out through this sunbeam
+b.hide_render = True
+b.keyframe_insert("hide_render", frame=T(178.8))
 S.render.use_motion_blur = False
 S.eevee.shadow_resolution_scale = .5  # with 10 samples: nearly twice as fast, only a faint grain in dark cloth
 S.frame_start, S.frame_end = 1, END

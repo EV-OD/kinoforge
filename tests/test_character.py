@@ -134,6 +134,27 @@ def test_look_at(kf, mira):
     assert (b - a).normalized().angle(want) < math.radians(12)
 
 
+def test_the_head_never_snaps_between_looks(kf, mira):
+    import bpy
+
+    bpy.context.scene.frame_end = 140
+    for b in ("chest", "neck", "head"):  # a body that already moves: the looks are laid over it
+        p = bpy.data.objects[mira].pose.bones[b]
+        p.rotation_mode = "XYZ"
+        for f in range(1, 141):
+            p.keyframe_insert("rotation_euler", frame=f)
+    kf.look_at(character=mira, target=[2, -2, .4], start=1, end=50)
+    kf.look_at(character=mira, target=[-2, -2, 2.5], start=53, end=100)
+    kf.look_at(character=mira, target=[2, -2, 1.5], start=101, end=130)
+    was, worst = None, 0
+    for f in range(20, 141):
+        go(f)
+        q = bpy.data.objects[mira].pose.bones["head"].matrix.to_quaternion()
+        worst = max(worst, was.rotation_difference(q).angle if was else 0)
+        was = q
+    assert math.degrees(worst) < 14
+
+
 def tone(path, spans, dur, sr=16000):
     """Buzzing vowel-like sound in the given spans, silence elsewhere."""
     t = np.arange(int(dur * sr)) / sr

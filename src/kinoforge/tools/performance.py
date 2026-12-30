@@ -896,6 +896,10 @@ def do_look(rig: Rig, target, start: int, end: int, amount=1.0, seed=0) -> None:
     yaw = np.interp(frames, samp, np.degrees(np.unwrap(np.radians([a[0] for a in ang]))))
     pit = np.interp(frames, samp, [a[1] for a in ang])
 
+    HEAD = ("chest", "neck", "head")
+    came = {b: rig.sample(b, max(1, start - 1)) for b in HEAD}  # where an earlier look or gesture left the head
+    left = {}  # what is still to turn from there
+
     def fn(f):
         i = f - start
         y, p = max(-95, min(95, yaw[i])), max(-45, min(50, pit[i]))
@@ -903,6 +907,10 @@ def do_look(rig: Rig, target, start: int, end: int, amount=1.0, seed=0) -> None:
         ke = ease(i / r / .09) * amount
         hy, hp_ = y * .72 * kh, p * .62 * kh
         ey, ep = y * ke - hy, p * ke - hp_
+        for b in ("neck", "head"):  # the eyes make up for a head that is still on its way
+            if b in left:
+                o = Quaternion().slerp(left[b], away(i)).to_euler()
+                ey, ep = ey - math.degrees(o.y), ep + math.degrees(o.x)
         ey, ep = max(-30, min(30, ey)) + sac[i][0], max(-20, min(20, ep)) + sac[i][1]
         ch = max(-18, min(18, y * .15 * kh))
         # yaw about the bone's own up axis (y), pitch about x; + yaw looks to the character's left
@@ -914,21 +922,40 @@ def do_look(rig: Rig, target, start: int, end: int, amount=1.0, seed=0) -> None:
             out[b] = rig.basis(b, D, Quaternion())
         return out
 
-    old = {b: rig._curves().get(b) for b in ("chest", "neck", "head")}
+    def away(i):
+        return 1 - ease((i / r - .04) / .42)
+
+    old = {b: rig._curves().get(b) for b in HEAD}
     held = {b: [rig.sample(b, f) if old[b] else Quaternion() for f in frames] for b in old}
+    calm = {b: [Quaternion().slerp(q, .75) for q in held[b]] for b in HEAD}  # keep the body's own rhythm underneath
+    first = fn(start)
+    cuts = {m.frame for m in s.timeline_markers if m.camera}
+    if not cuts & {start - 1, start}:  # nobody sees a jump across a cut
+        left.update({b: came[b] @ (calm[b][0] @ first[b]).inverted() for b in HEAD})
     rows = {}
     for i, f in enumerate(frames):
         d = fn(f)
-        for b in ("chest", "neck", "head"):
-            calm = Quaternion().slerp(held[b][i], .75)  # keep the body's own rhythm underneath
-            rows.setdefault(b, []).append(calm @ d[b])
+        for b in HEAD:
+            rows.setdefault(b, []).append(Quaternion().slerp(left.get(b, Quaternion()), away(i)) @ calm[b][i] @ d[b])
         for b in ("eye.L", "eye.R"):
             rows.setdefault(b, []).append(d[b])
     e0 = {b: rig.sample(b, start) for b in ("eye.L", "eye.R")}
     for b in e0:
         for i in range(min(3, len(frames))):
             rows[b][i] = e0[b].slerp(rows[b][i], (i + 1) / 3)
+    # then ease back into whatever the body does next
+    out = end + round(.45 * r)
+    cut = min((c for c in cuts if end < c <= out), default=0)  # no time to turn back before a cut: hold the look
+    after = list(range(end + 1, min(cut - 1 if cut else out, s.frame_end) + 1))
+    back = {}
+    for b in HEAD:
+        if after and old[b] and any(c and c.keyframe_points[-1].co.x > end for c in old[b]):
+            body = [rig.sample(b, f) for f in after]
+            off = rows[b][-1] @ body[0].inverted()
+            back[b] = [Quaternion().slerp(off, 1 if cut else 1 - ease((i + 1) / (len(after) + 1))) @ q for i, q in enumerate(body)]
     rig.write(frames, rows)
+    if back:
+        rig.write(after, back)
 
 
 @tool("performance")
