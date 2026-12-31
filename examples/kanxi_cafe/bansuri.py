@@ -13,17 +13,50 @@ EIGHTH = .30  # six to a bar of 1.8 s
 BAR = 6 * EIGHTH
 
 
-def recording(path, start, n, talk):
-    """A song (44.1 or 48 kHz wav) that begins at `start` seconds, as loud as the flute music would be, and far back while they speak."""
+# how loud a song is through the film, (second, volume): 1 is full. It is lower still wherever they speak.
+SONG = [(0, .55), (6, .55), (9, .7), (15, .95), (27, .95), (29, 1.1), (35, 1.1), (37, .8), (54, .85), (57, 1), (60, .85), (65, .85), (71, .85), (75, .8), (77.6, 1.15), (79.5, 1), (81, .8), (87.8, .85), (89, 1.1), (90, 1.1)]
+
+
+def recording(path, start, n, spoken):
+    """A song (wav) that begins at `start` seconds. spoken: [(from, to)]. Under speech it does not only get quieter: the singer steps back,
+    the sound turns warm and wide, and it stays so through short gaps, so it never pumps."""
     with wave.open(str(path)) as w:
         r, ch = w.getframerate(), w.getnchannels()
         x = np.frombuffer(w.readframes(int((n / SR + 2) * r)), "<i2").reshape(-1, ch)[:, [0, -1]] / 32768
     k = np.arange(int(len(x) * SR / r)) * r / SR
     x = np.stack([np.interp(k, np.arange(len(x)), x[:, c]) for c in (0, 1)], 1)
-    i = int(start * SR)
+    i, t = int(start * SR), np.arange(n) / SR
     x = np.pad(x, ((i, 0), (0, 0)))[:n]
     x = np.pad(x, ((0, n - len(x)), (0, 0)))
-    return x * (.085 / np.sqrt((x[i:] ** 2).mean())) * (1 - .74 * talk)[:, None]
+    x *= .085 / np.sqrt((x[i:] ** 2).mean())
+
+    joined = []
+    for a, b in sorted(spoken):
+        if joined and a - joined[-1][1] < 3.2:
+            joined[-1][1] = b
+        else:
+            joined.append([a, b])
+    soft, deep = np.zeros(n), np.zeros(n)
+    for a, b in joined:
+        soft = np.maximum(soft, np.clip(np.minimum((t - a + 1.5) / 1.4, (b + 1.9 - t) / 1.7), 0, 1))
+    for a, b in spoken:
+        deep = np.maximum(deep, np.clip(np.minimum((t - a + .5) / .45, (b + .6 - t) / .55), 0, 1))
+    soft, deep = (q * q * (3 - 2 * q) for q in (soft, deep))
+
+    N = 1 << int(np.ceil(np.log2(n + 3 * SR)))
+    f = np.fft.rfftfreq(N, 1 / SR)
+    mid, side = (np.fft.rfft(q, N) for q in ((x[:, 0] + x[:, 1]) / 2, (x[:, 0] - x[:, 1]) / 2))
+    voice = np.clip((f - 180) / 160, 0, 1) * np.clip((5200 - f) / 1800, 0, 1)
+    warm = 1 / (1 + (f / 3400) ** 2) ** .8
+    mid, side = mid * (1 - .62 * voice) * warm, side * 1.25 * warm
+    q = np.arange(int(2.6 * SR)) / SR
+    rng = np.random.default_rng(5)
+    tail = [np.fft.rfft(rng.normal(size=len(q)) * np.exp(-q * 2.4) * np.minimum(1, q / .03), N) for _ in (0, 1)]
+    room = 1 / np.sqrt((np.exp(-q * 4.8)).sum())
+    y = np.stack([np.fft.irfft((mid + g * side) * (1 + .42 * room * h / (1 + (f / 2600) ** 2)), N)[:n] for g, h in zip((1, -1), tail)], 1)
+    hall = np.sqrt((x[i:] ** 2).mean() / (y[i:] ** 2).mean())  # equally loud, so SONG and the numbers below mean what they say
+    vol = np.interp(t, *zip(*SONG)) * (1 - .40 * soft) * (1 - .52 * deep)
+    return (x * np.cos(soft * np.pi / 2)[:, None] + y * hall * np.sin(soft * np.pi / 2)[:, None]) * vol[:, None]
 
 
 def compose(path, m, fps, voices, song=None, song_at=1.0):
@@ -162,7 +195,7 @@ def compose(path, m, fps, voices, song=None, song_at=1.0):
     wet *= duck[:, None]
     if song:
         wet[:] = 0
-        dry[:] = recording(song, song_at, n, talk)
+        dry[:] = recording(song, song_at, n, [(at[k], at[k] + q) for k, (_, q) in voices.items()])
 
     # ---- what happens in the picture
     def thud(t, g):  # a shoe on earth and leaves
