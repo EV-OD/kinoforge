@@ -252,7 +252,7 @@ def piper_voices():
         n = lic.get(k)
         out.append({"name": k, "language": v["language"]["code"].replace("_", "-"), "language_name": v["language"]["name_english"], "quality": v["quality"],
                     "speakers": v["num_speakers"], "size_mb": round(sum(f["size_bytes"] for f in v["files"].values()) / 1e6),
-                    "installed": packs("piper", "voices", k + ".onnx").exists(), "license": n or "unknown", "publish": may_publish(n or "")})
+                    "installed": all(packs("piper", "voices", k + x).exists() for x in (".onnx", ".onnx.json")), "license": n or "unknown", "publish": may_publish(n or "")})
     return out
 
 

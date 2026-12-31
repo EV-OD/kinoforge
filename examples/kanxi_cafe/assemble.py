@@ -1,6 +1,6 @@
 """Frames, Nepali text, voices and music into one film with ffmpeg alone: light enough to run beside a render, on any computer.
 
-    python3 assemble.py <folder with frames/, text/, voices/, score.wav, marks.json> out.mp4 [scale of the frames, e.g. 2 for half-size ones]
+    python3 assemble.py <folder with frames/, text/, voices/, score.wav, marks.json> out.mp4 [scale of the frames, e.g. 2 for half-size ones] [another score]
 """
 
 import json
@@ -23,7 +23,7 @@ for k, (_, _, _, _, a, b) in TEXT.items():
     d, q = (.6, 1.1) if k == "f" else (.6, .6) if k == "hour" else (.2, .2)
     chain.append(f"[{n}]format=rgba,fade=in:d={d}:alpha=1,fade=out:st={b - a - q}:d={q}:alpha=1,setpts=PTS+{a}/TB[t{n}];[{last}][t{n}]overlay=eof_action=pass[v{n}]")
     last, n = f"v{n}", n + 1
-cmd += ["-i", str(W / "score.wav")]
+cmd += ["-i", str(W / (sys.argv[4] if len(sys.argv) > 4 else "score.wav"))]
 mix = [f"[{n}]aresample=48000[a0]"]
 for i, k in enumerate(LINES):
     cmd += ["-i", str(W / f"voices/{k}_cut.wav")]

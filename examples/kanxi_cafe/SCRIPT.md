@@ -6,7 +6,8 @@ Everything spoken or written on screen is Nepali. Both are in their twenties. He
 **Look.** Deep blue-green night, warm amber lamps. Red rhododendrons (लालीगुराँस) with tiny bulbs line the path; the café opens into purple dusk, paper lanterns, candles, a rose arch over the bench and lotus lamps on the water.
 **Kanxi.** Dark orange cable-knit sweater, deeper orange scarf, white denim, long black hair.
 **Him.** Black jacket open over a white T-shirt, checked barrel trousers, brown loafers, thin moustache and a small beard on the chin.
-**Voices.** ZONOS3, Ananya for her and Arjun for him, both soft and tender. They are Hindi voices reading Nepali; the engine has no Nepali voice.
+**Voices.** Real Nepali voices from Piper: `ne_NP-google-medium` speaker 4 for her (CC BY-SA 4.0, credit Google), `ne_NP-chitwan-medium` for him (CC0), smoothed by `clean.py`.
+**A song instead of the flute.** `bansuri.compose(..., song=file, song_at=1.0)` makes a second score, and `assemble.py` takes its name as the last argument. The song itself is not in this repository.
 **Sound.** Bansuri (flute), madal (hand drum) in a slow 6/8, a plucked string. Water grows louder as she gets closer.
 
 | Time | Picture | Camera | Voice and text | Sound |

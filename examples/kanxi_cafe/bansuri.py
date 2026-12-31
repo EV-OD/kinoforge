@@ -13,7 +13,21 @@ EIGHTH = .30  # six to a bar of 1.8 s
 BAR = 6 * EIGHTH
 
 
-def compose(path, m, fps, voices):
+def recording(path, start, n, talk):
+    """A song (44.1 or 48 kHz wav) that begins at `start` seconds, as loud as the flute music would be, and far back while they speak."""
+    with wave.open(str(path)) as w:
+        r, ch = w.getframerate(), w.getnchannels()
+        x = np.frombuffer(w.readframes(int((n / SR + 2) * r)), "<i2").reshape(-1, ch)[:, [0, -1]] / 32768
+    k = np.arange(int(len(x) * SR / r)) * r / SR
+    x = np.stack([np.interp(k, np.arange(len(x)), x[:, c]) for c in (0, 1)], 1)
+    i = int(start * SR)
+    x = np.pad(x, ((i, 0), (0, 0)))[:n]
+    x = np.pad(x, ((0, n - len(x)), (0, 0)))
+    return x * (.085 / np.sqrt((x[i:] ** 2).mean())) * (1 - .74 * talk)[:, None]
+
+
+def compose(path, m, fps, voices, song=None, song_at=1.0):
+    """song: a recording to use in place of the flute music. Water, steps and the rest stay."""
     end = m["END"] / fps
     n = int((end + .5) * SR)
     t_all = np.arange(n) / SR
@@ -143,9 +157,12 @@ def compose(path, m, fps, voices):
     for _ in range(46):
         put(bell(hz(("D6", "E6", "F#6", "A6", "B6")[rng.integers(5)]), .9), new + .2 + rng.exponential(1.3), .014 * rng.uniform(.4, 1), rng.uniform(-.8, .8), 1)
 
-    duck = 1 - .52 * talk
+    duck = 1 - .62 * talk
     dry *= duck[:, None]
     wet *= duck[:, None]
+    if song:
+        wet[:] = 0
+        dry[:] = recording(song, song_at, n, talk)
 
     # ---- what happens in the picture
     def thud(t, g):  # a shoe on earth and leaves
@@ -182,7 +199,7 @@ def compose(path, m, fps, voices):
     # ---- the place itself: crickets on the path, water that grows, softer while he says it
     cr = np.sin(2 * np.pi * 4350 * t_all) * (np.sin(2 * np.pi * 27 * t_all) > .1) * ((t_all * 1.35) % 1 < .34) + .6 * np.sin(2 * np.pi * 3900 * t_all) * (np.sin(2 * np.pi * 23 * t_all) > .2) * ((t_all * 1.02 + .4) % 1 < .30)
     cg = np.interp(t_all, [0, 10, 24, 30, end], [1, .8, .5, .15, .12])
-    wg = np.interp(t_all, [0, 20, 24, 28, 28.9, 31, 36, 45, 60, 65.5, 71, 75, 77.6, end], [0, 0, .05, .14, .32, 1, .55, .34, .46, .26, .14, .5, .62, .5]) * (1 - .35 * talk)
+    wg = np.interp(t_all, [0, 20, 24, 28, 28.9, 31, 36, 45, 60, 65.5, 71, 75, 77.6, end], [0, 0, .05, .14, .32, 1, .55, .34, .46, .26, .14, .5, .62, .5]) * (1 - .55 * talk)
     for ch in (0, 1):
         w = band(rng.normal(size=n), 120, 900) * 1.5 + band(rng.normal(size=n), 900, 6000) * .55
         dry[:, ch] += w / w.std() * .042 * wg + np.roll(cr, ch * 700) * .0055 * cg

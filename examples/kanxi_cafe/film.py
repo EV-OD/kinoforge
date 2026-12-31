@@ -359,8 +359,8 @@ face(KANXI, "happy", 80, .7, 1)
 look(HIM, HERS, 80.4, 84.2)
 look(KANXI, HIS, 80.9, 84.7)
 say("e", HIM, 80.2, "tender")
-say("s", KANXI, 83.55, "happy")
-K.body_action(character=KANXI, action="nod", start=T(83.5))
+say("s", KANXI, 83.25, "happy")
+K.body_action(character=KANXI, action="nod", start=T(83.2))
 face(KANXI, "tender", 84.6, 1.0, 10)
 LEAN = [(84.3, 0), (85.5, 1), (90, 1)]
 SIDE = 1
