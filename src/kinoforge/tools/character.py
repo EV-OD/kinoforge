@@ -15,6 +15,7 @@ from ..core.figure import Part, ball, gauss, grid, smooth, tube
 from ..core.registry import ToolError, tool
 from ..core.util import color as rgba
 from ..core.util import link, obj, select_only, update, vec3
+from . import tailor
 from .animation import key
 
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
@@ -484,6 +485,12 @@ def eyeball(r: float) -> Part:
     return p
 
 
+def principled_of(mat):
+    from .materials import principled
+
+    return principled(mat)
+
+
 def scarf(name, arm, L, nr, ts, wy, color, rng):
     """A knitted scarf: soft folds round the neck, two hanging ends with fringe, a real knit normal map."""
     from .materials import principled
@@ -494,7 +501,8 @@ def scarf(name, arm, L, nr, ts, wy, color, rng):
     material_maps(f"{name} scarf", kind="knit", tile=.075 * L, projection="uv", colors=hexa, normal_strength=1.6)
     m = bpy.data.materials[f"{name} scarf"]
     b = principled(m)
-    b.inputs["Sheen Weight"].default_value, b.inputs["Sheen Roughness"].default_value = .5, .5
+    b.inputs["Sheen Weight"].default_value, b.inputs["Sheen Roughness"].default_value = .3, .5
+    b.inputs["Sheen Tint"].default_value = (*np.minimum(np.array(rgba(color)[:3]) * 1.6 + .02, 1), 1)
     b.inputs["Specular IOR Level"].default_value = .15
     parts, W = [], []
 
@@ -545,6 +553,9 @@ def scarf(name, arm, L, nr, ts, wy, color, rng):
     return o
 
 
+EXTRAS = ("scarf", "glasses", "belt", "freckles", "lashes", "barrel", "loafers")
+
+
 # ---- the tool
 
 @tool("character")
@@ -552,15 +563,16 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
                        build: Literal["slim", "average", "strong", "round"] = "average", height: float | None = None,
                        skin: str = "#e8b48f", hair: Literal["short", "bob", "long", "bun", "pigtails", "curly", "bald"] = "short",
                        hair_color: str = "#4a2a18", eyes: str = "#5a7d3a",
-                       outfit: Literal["dress", "shirt", "sweater", "coat"] = "shirt", colors: dict | None = None,
+                       outfit: Literal["dress", "shirt", "sweater", "coat", "jacket"] = "shirt", colors: dict | None = None, fabrics: dict | None = None,
                        extras: list[str] | None = None, face: dict | None = None, location: list[float] | None = None,
                        rotation: float = 0, seed: int = 1, hair_length: float = 1, hair_volume: float = 1,
                        beard_length: float = 1) -> dict:
     """Create a complete animated-film style character: sculpted face, eyes, hair, body, five-finger hands, clothes, rig and 23 facial controls. Faces -Y.
 
     height: metres; default suits the age
-    colors: {"top":"#..","bottom":"#..","shoes":"#..","accent":"#.."}; dress and coat use top and accent
-    extras: any of scarf, glasses, belt, freckles, lashes, and one of beard, goatee, moustache, stubble
+    colors: {"top":"#..","bottom":"#..","shoes":"#..","accent":"#.."}; dress and coat use top and accent; a jacket is worn open over a T-shirt in "inner"
+    fabrics: real cloth with seams and creases: {"top":"cable_knit","bottom":"denim"}; one of cable_knit, rib_knit, jersey, denim, wool_check, herringbone
+    extras: any of scarf, glasses, belt, freckles, lashes, barrel (wide trousers that taper to the ankle, with a pressed crease), loafers, and one of beard, goatee, moustache, stubble
     face: fine control, e.g. {"nose":1.3,"jaw":0.35,"eye_size":0.12,"eye_spacing":0.165,"cheeks":1.2,"chin":1,"lips":1,"mouth_width":0.105,"brow":1,"ears":1,"width":0.41,"round":0.8,"wrinkles":0.5,"eye_open":1}
     rotation: heading in degrees
     seed: varies the hair
@@ -569,8 +581,8 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
     if name in bpy.data.objects:
         raise ToolError(f"'{name}' already exists. Pick another name or delete it first")
     extras = set(extras or [])
-    if bad := extras - {"scarf", "glasses", "belt", "freckles", "lashes", *groom.BEARDS}:
-        raise ToolError(f"Unknown extras: {', '.join(bad)}. Available: scarf, glasses, belt, freckles, lashes, {', '.join(groom.BEARDS)}")
+    if bad := extras - {*EXTRAS, *groom.BEARDS}:
+        raise ToolError(f"Unknown extras: {', '.join(bad)}. Available: {', '.join([*EXTRAS, *groom.BEARDS])}")
     if len(whiskers := [x for x in groom.BEARDS if x in extras]) > 1:
         raise ToolError(f"Pick one of {', '.join(whiskers)}")
     whiskers = whiskers[0] if whiskers else ""
@@ -585,7 +597,7 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
     H = height or {"child": 1.15, "teen": 1.55, "adult": 1.72, "elder": 1.62}[age]
     j = joints(a, H)
     L, hh = j["L"], j["head_h"]
-    cols = {"top": "#3f6f8f", "bottom": "#3b3a45", "shoes": "#5a3422", "accent": "#d8b25a", **(colors or {})}
+    cols = {"top": "#3f6f8f", "bottom": "#3b3a45", "shoes": "#5a3422", "accent": "#d8b25a", "inner": "#f4f2ee", **(colors or {})}
     rng = np.random.default_rng(seed)
     old_active = bpy.context.scene.frame_current
 
@@ -603,7 +615,18 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
     m_tongue = ensure(f"{name} tongue", {"color": "#b8464a", "roughness": .35, "subsurface": .2})
     m_accent = surface_material(f"{name} accent", cols["accent"], .7)
     m_top = surface_material(f"{name} top", cols["top"], .85, kind="knit" if outfit == "sweater" else "cloth")
+    fabrics = fabrics or {}
+    if odd := set(fabrics.values()) - set(tailor.FABRICS) or set(fabrics) - {"top", "bottom"}:
+        raise ToolError(f"Unknown fabrics: {', '.join(sorted(odd))}. Use top and bottom with {', '.join(tailor.FABRICS)}")
+    if "top" in fabrics:
+        bpy.data.materials.remove(m_top)
+        m_top = tailor.cloth(f"{name} top", cols["top"], fabrics["top"], "band" if outfit == "sweater" else None, outfit != "sweater")
+    if outfit == "jacket" and "top" not in fabrics:  # smooth wool, not velvet
+        principled_of(m_top).inputs["Sheen Weight"].default_value = .06
     m_bottom = surface_material(f"{name} bottom", cols["bottom"], .85)
+    if "bottom" in fabrics:
+        bpy.data.materials.remove(m_bottom)
+        m_bottom = tailor.cloth(f"{name} bottom", cols["bottom"], fabrics["bottom"], None, True)
     m_shoes = surface_material(f"{name} shoes", cols["shoes"], .45, kind="leather")
 
     # rig, in the modelling pose
@@ -784,6 +807,7 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
     lt = {"dress": m_bottom if (colors or {}).get("bottom") else m_skin}.get(outfit, m_bottom)
     trousers = outfit != "dress"
     puff = 1.22 if trousers else .92
+    barrel, loafers = trousers and "barrel" in extras, "loafers" in extras
     ps = []
     for sg in (1, -1):
         pts = [j["hip"] + (0, .004 * L, .02 * L), (j["hip"] + j["knee"]) / 2, j["knee"], j["knee"] * .62 + j["ankle"] * .38 + (0, .010 * L, 0),
@@ -791,6 +815,12 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         rr = np.array([.052 if trousers else .056, .046, .034, .034, .0235]) * L * limb * puff
         if trousers:
             rr[3:] = np.maximum(rr[3:], .033 * L * limb)
+        if barrel:  # full from hip to knee and bowed outwards, narrow and short at the ankle
+            rr = np.array([.052, .061, .060, .051, .038]) * L * limb
+            pts = np.asarray(pts, float) + np.array([[0, 0, 0], [.014, 0, 0], [.018, 0, 0], [.010, .004, 0], [0, 0, .010]]) * L
+            q_, k_ = np.linspace(0, 4, 41), np.hanning(11) / np.hanning(11).sum()  # one long curve, no corner at the knee
+            ease_ = lambda c, q_=q_, k_=k_: np.convolve(np.pad(np.interp(q_, range(5), c), 5, mode="reflect", reflect_type="odd"), k_, "valid")  # noqa: E731
+            pts, rr = np.stack([ease_(pts[:, i]) for i in range(3)], -1), ease_(rr)
         p = tube(np.asarray(pts) * (sg, 1, 1), rr, n=26)
         ps.append(p)
     pelvis = ball((0, .006 * L, .555 * L), np.array([a["hip"] * 1.62 * (.6 + .4 * g), .058 * g, .060]) * L)
@@ -804,10 +834,22 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         o_ = np.stack([v[:, 0] - cx, v[:, 1], np.zeros(len(v))], -1)
         z = v[:, 2] / L
         turn = np.arctan2(o_[:, 1], o_[:, 0])
+        if barrel:
+            o_[:, 0] -= np.sign(v[:, 0]) * np.interp(z, [.05, .14, .27, .40, .52], [0, .008, .018, .014, 0]) * L
+            turn = np.arctan2(o_[:, 1], o_[:, 0])
+            pressed = .0050 * gauss((turn + math.pi / 2) / .16) * smooth(.07, .11, z) * smooth(.54, .48, z)
+            soft = np.sin(z * 95 + 2 * np.sin(turn * 2)) * (.0022 * gauss((z - .12) / .025) + .0014 * gauss((z - .27) / .03))
+            v = v + fg.unit(o_) * ((pressed + soft) * L)[:, None]
+            v[:, :2] *= (1 - .10 * smooth(.485, .515, z))[:, None]  # slimmer where the jacket covers it
+            v[:, 2] = np.maximum(v[:, 2], .066 * L)  # a cut hem
+            return v
         wv = np.sin(z * 130 + 2.2 * np.sin(turn + 1) + 1.7 * np.sin(turn * 2 + z * 40)) * (.0032 * gauss((z - .095) / .035) + .0016 * gauss((z - .295) / .03))
         return v + fg.unit(o_) * (wv * L)[:, None] * smooth(.52, .45, z)[:, None]
 
     o, v = fuse(f"{name} legs", ps, [lt], L / 190, steps=6, shape=folds)
+    cx_ = np.sign(v[:, 0]) * j["hip"][0]
+    if "bottom" in fabrics:
+        tailor.lay(o, v, [(np.ones(len(v), bool), lambda v: (np.arctan2(v[:, 1], (v[:, 0] - cx_) * np.sign(v[:, 0])), v[:, 2], np.hypot(v[:, 0] - cx_, v[:, 1])))])
     segs = {f"{b}.{s}": (*seg[f"{b}.{s}"], r * L) for s in "LR" for b, r in (("thigh", .055), ("shin", .038))}
     W = near(v, segs, 7)
     for s, sg in (("L", 1), ("R", -1)):
@@ -827,6 +869,8 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         ps = [tube([heel, [an[0], -.02 * L, .030 * L], bl + (0, 0, .010 * L), to + (0, .008 * L, .008 * L)], np.array([.0275, .0285, .0335, .0285]) * L * fat, flat=[1, 1, .78, .74], n=24, up=(0, 0, 1)),
               tube([[an[0], an[1] + .008 * L, .035 * L], an + (0, .002 * L, .030 * L)], np.array([.031, .032]) * L * fat, n=24),
               tube([heel * (1, 1, 0) + (0, .003 * L, .010 * L), [an[0], -.03 * L, .010 * L], bl * (1, 1, 0) + (0, 0, .010 * L), to * (1, 1, 0) + (0, .004 * L, .010 * L)], np.array([.029, .029, .036, .031]) * L * fat, flat=.34, n=24, up=(0, 0, 1))]
+        if loafers:  # cut low, so no shaft round the ankle
+            ps[1] = tube([[an[0], an[1] + .008 * L, .030 * L], [an[0], an[1] + .002 * L, .044 * L]], np.array([.029, .027]) * L * fat, n=24)
         if sg < 0:
             for p in ps:
                 p.v = mirror(p.v)
@@ -836,10 +880,48 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         kb = smooth(bl[1] + .016 * L, bl[1] - .012 * L, v[:, 1])
         ka = smooth(.066 * L, .098 * L, v[:, 2])
         add(o, {f"toe.{s}": kb * (1 - ka), f"foot.{s}": (1 - kb) * (1 - ka), f"shin.{s}": ka})
+        if loafers:
+            from mathutils.bvhtree import BVHTree
+
+            skin_shape = BVHTree.FromPolygons([tuple(q) for q in v], [tuple(q.vertices) for q in o.data.polygons])
+
+            def on(x, y, up=.0012, sg=sg, skin_shape=skin_shape):
+                """A point on top of the shoe."""
+                hit = skin_shape.ray_cast((x * sg * L, y * L, .3 * L), (0, 0, -1))[0]
+                return np.array([x * sg * L, y * L, (hit.z if hit else .02 * L) + up * L])
+
+            ax, ay, by, ty = an[0] / L, an[1] / L, bl[1] / L, to[1] / L
+            wide = .024 * fat
+            u_ = np.linspace(-1, 1, 25)
+            seam = tube(np.stack([on(ax + wide * .80 * q, by * .86 + ty * .14 + (ay * .45 + by * .55 - by * .86 - ty * .14) * abs(q) ** 3) for q in u_]), .0016 * L, n=8)
+            q_ = np.linspace(-1, 1, 15)
+            cy = ay * .42 + by * .58
+            strap = grid(np.stack([np.stack([on(ax + wide * 1.02 * q, cy + e, h_) for q in q_]) for e, h_ in ((-.0085, .0002), (-.0075, .0030), (.0075, .0030), (.0085, .0002))]))
+            rim_a = np.linspace(0, math.tau, 40)
+            rim = tube(np.stack([np.cos(rim_a) * .0262 * fat * sg + ax * sg, ay + .001 + np.sin(rim_a) * .0275 * fat, .050 - .006 * np.sin(rim_a)], -1) * L, .0030 * L, n=8, caps=False)
+            low = v[v[:, 2] < .022 * L, :2]  # the sole is the shoe's own outline, a touch wider
+            mid_ = (low.min(0) + low.max(0)) / 2
+            way = np.linspace(0, math.tau, 72, endpoint=False)
+            rays = np.stack([np.cos(way), np.sin(way)], -1)
+            reach = ((low - mid_) @ rays.T).max(0)  # support function -> convex outline
+            slope = (np.roll(reach, -1) - np.roll(reach, 1)) / (way[1] * 2)
+            line = mid_ + rays * reach[:, None] + np.stack([-rays[:, 1], rays[:, 0]], -1) * slope[:, None]
+            sole = [np.concatenate([mid_ + (line - mid_) * g_, np.full((72, 1), z_s * L)], 1) for z_s, g_ in ((.0002, 1.0), (.0010, 1.03), (.0075, 1.035), (.0088, .99))]
+            sole = grid(np.stack(sole), closed=True, caps=True, mat=1)
+            heel_ = ball((ax * sg * L, (ay + .028) * L, .006 * L), np.array([.027 * fat, .026, .010]) * L, 24, 8, mat=1)
+            heel_.v[:, 2] = np.clip(heel_.v[:, 2], .0002 * L, .011 * L)
+            bits = Part.join([seam, strap, rim, sole, heel_])
+            od = build_mesh(f"{name} loafer.{s}", bits, [m_shoes, ensure(f"{name} soles", {"color": "#120c09", "roughness": .55})])
+            kb = smooth(bl[1] + .016 * L, bl[1] - .012 * L, bits.v[:, 1])
+            add(od, {f"toe.{s}": kb, f"foot.{s}": 1 - kb})
+            shank = tube([(ax * sg * L, (ay + .001) * L, .030 * L), (ax * sg * L, (ay + .001) * L, .060 * L), (ax * sg * L, (ay + .002) * L, .125 * L)], np.array([.0215, .0195, .0230]) * L * limb, n=22)
+            ok_ = build_mesh(f"{name} ankle.{s}", shank, [m_skin])
+            ka = smooth(.050 * L, .085 * L, shank.v[:, 2])
+            add(ok_, {f"foot.{s}": 1 - ka, f"shin.{s}": ka})
 
     # torso garment with sleeves
-    slack = {"dress": 1.0, "shirt": 1.06, "sweater": 1.16, "coat": 1.14}[outfit]
-    hemz = {"dress": .60, "shirt": .505, "sweater": .515, "coat": .56}[outfit]
+    slack = {"dress": 1.0, "shirt": 1.06, "sweater": 1.16, "coat": 1.14, "jacket": 1.13}[outfit]
+    hemz = {"dress": .60, "shirt": .505, "sweater": .515, "coat": .56, "jacket": .500}[outfit]
     sw = a["shoulder"]
     prof = [(hemz, a["hip"] * 1.55 * g, .062 * g), (.60, .080 * g, .057 * g), (.665, .076 * g, .055 * g), (.74, .084 * g, .060 * g), (.81, .090 * (.5 + .5 * g), .059 * g),
             (.865, sw * .86, .050), (.905, sw * .52, .040), (.928, .040, .034)]
@@ -848,11 +930,14 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         prof[2] = (.665, .084 * g, .066 * g)
     if outfit == "dress":
         prof[0] = (.585, prof[1][1], prof[1][2])
-    if outfit in ("shirt", "sweater"):  # clear the trousers
+    if outfit in ("shirt", "sweater", "jacket"):  # clear the trousers
         w_ = (a["hip"] + .056 * limb * 1.22 + .008) / slack
         prof[0] = (hemz, w_, .078 * max(g, limb) / slack)
         prof.append((.565, w_ * .98, .075 * max(g, limb) / slack))
-        prof[1] = (.612, max(prof[1][1], w_ * .80), max(prof[1][2], .066))
+        easy = outfit != "shirt"  # knitwear and jackets fall straighter at the waist
+        prof[1] = (.612, max(prof[1][1], w_ * (.88 if easy else .80)), max(prof[1][2], .066))
+        if easy:
+            prof[2] = (.665, max(prof[2][1], w_ * .76), max(prof[2][2], .060))
     prof = sorted(prof)
     pz = np.array([p[0] for p in prof])
     ts = np.linspace(pz[0], pz[-1], 26)
@@ -886,9 +971,36 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         on = smooth(.075, .05, off) * smooth(.02, .05, al)
         w2 = np.sin(al * 125 + 2.4 * np.sin(v[:, 1] / L * 55 + 1) + 1.5 * np.sin(v[:, 1] / L * 90 + al * 60)) * (.0026 * gauss((al - .185) / .035) + .0026 * gauss((al - .315) / .028)) * on
         c = np.where((on > .3)[:, None], ax - (j["shoulder"] + d * (al * L)[:, None]), ax * (1, 1, 0)) * np.stack([np.sign(v[:, 0]), np.ones(len(v)), np.ones(len(v))], -1)
-        return v + fg.unit(c) * ((w1 + w2) * L)[:, None]
+        v = v + fg.unit(c) * ((w1 + w2) * L)[:, None]
+        if outfit == "jacket":  # the T-shirt lies a finger's width under the open front
+            v[:, 1] += .010 * L * open_front(v, .004) * smooth(.905, .87, v[:, 2] / L)
+        return v
 
+    def gap(z):
+        """Half the width of the jacket's opening, at a height."""
+        return np.interp(z, [.50, .60, .68, .74, .84, .905, .935], [.040, .024, .018, .020, .034, .040, .040])
+
+    def open_front(v, edge=.0001):
+        z = v[:, 2] / L
+        return smooth(gap(z) + edge, gap(z) - edge, abs(v[:, 0]) / L) * (v[:, 1] < 0) * (z < .945)
+
+    m_tee = tailor.cloth(f"{name} T-shirt", cols["inner"], "jersey") if outfit == "jacket" else None
     o, v = fuse(f"{name} top", ps, [m_top], L / 210, steps=7, shape=creases)
+    if m_tee:  # one skin, two cloths: the edge between them is drawn by the material, sharp at any distance
+        inside = np.where((v[:, 1] < 0) & (v[:, 2] < .945 * L), gap(v[:, 2] / L) * L - abs(v[:, 0]), -.1)
+        o.data.attributes.new("open_front", "FLOAT", "POINT").data.foreach_set("value", inside)
+        tailor.two_cloths(m_top, cols["inner"])
+    ax_ = np.stack([abs(v[:, 0]), v[:, 1], v[:, 2]], -1) - j["shoulder"]
+    al_ = ax_ @ d
+    off_ = ax_ - al_[:, None] * d
+    side_ = fg.unit(np.cross(d, n))
+    is_sleeve = (al_ > .012 * L) & (np.linalg.norm(off_, axis=1) < .075 * L)
+    on_top = ~is_sleeve & (v[:, 2] > .872 * L) & (abs(v[:, 0]) > .042 * L)
+    reach_ = float(al_.max())
+    tailor.lay(o, v, [(is_sleeve, lambda v: (np.arctan2(off_ @ n, off_ @ side_), al_, np.linalg.norm(off_, axis=1))),
+                      (on_top, lambda v: (v[:, 1] * math.tau / .1, -abs(v[:, 0]), np.full(len(v), .1 / math.tau), v[:, 1] - .006 * L)),
+                      (~is_sleeve & ~on_top, lambda v: (np.arctan2(v[:, 1] - .006 * L, v[:, 0]), v[:, 2], np.hypot(v[:, 0], v[:, 1])))],
+               {"band": np.where(is_sleeve, al_ - reach_ + .034 * L, (hemz + .036) * L - v[:, 2])})
     segs = {"spine": ((0, 0, j["waist"]), (0, 0, j["chest"]), .075 * L), "chest": ((0, 0, j["chest"]), (0, 0, j["neck"]), .085 * L), "hips": ((0, 0, .5 * L), (0, 0, j["waist"]), .075 * L)}
     for s in "LR":
         segs[f"upper_arm.{s}"] = (*seg[f"upper_arm.{s}"], .040 * L)
@@ -903,6 +1015,7 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         for b in ("spine", "chest", "hips"):
             W[b] = W[b] * (1 - smooth(.015, .060, al) * (out > .5))
     add(o, W, 14)
+    body_cloth = o, v
 
     # skirt, coat tails, collar and trims: open cloth lofts
     trims = []
@@ -940,14 +1053,37 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         b = [np.interp(z, pz, [p[i] for p in prof]) * slack * 1.07 for i in (1, 2)]
         prof_ = [(-.013, .0), (-.011, .004), (.011, .004), (.013, .0)]
         trims.append(loft([np.stack([np.cos(th) * (b[0] + e), np.sin(th) * (b[1] + e) + .006, np.full(48, z - q)], -1) * L for q, e in prof_], 1))
-    if outfit in ("shirt", "coat", "dress") and "scarf" not in extras:  # collar
-        th = np.linspace(-math.pi / 2 + .20, math.pi * 1.5 - .20, 40)
-        rin, big = nr / L * 1.16, {"coat": 1.5}.get(outfit, 1.0)
+    if outfit == "jacket" or outfit in ("shirt", "coat", "dress") and "scarf" not in extras:  # collar
+        part = .78 if outfit == "jacket" else .20
+        th = np.linspace(-math.pi / 2 + part, math.pi * 1.5 - part, 40)
+        rin, big = nr / L * (1.34 if outfit == "jacket" else 1.16), {"coat": 1.5, "jacket": .72}.get(outfit, 1.0)
         rows = []
         for q, (e, dz) in enumerate([(0, .0), (.002, .013), (.009, .018), (.026 * big, .004), (.036 * big, -.010 * big), (.034 * big, -.012 * big), (.022, .000)]):
             tip = 1 + .25 * (q in (3, 4, 5)) * gauss((abs(th - math.pi / 2) - math.pi + .2) / .5)
             rows.append(np.stack([np.cos(th) * (rin + e * tip) * 1.04, np.sin(th) * (rin + e * tip) + .008, .926 + dz * np.ones(40) - .010 * (np.sin(th) < 0) * -np.sin(th)], -1) * L)
         trims.append(grid(np.asarray(rows), mat=1 if outfit == "dress" else 0))
+    if outfit == "jacket":
+        front = lambda x, z: -np.interp(z, ts, wy) * 1.05 * np.sqrt(np.clip(1 - (x / np.interp(z, ts, wx)) ** 2, .05, 1)) + .006  # noqa: E731
+        zz_ = np.linspace(.503, .925, 44)
+        for sg in (1, -1):
+            x = gap(zz_)
+            trims.append(tube(np.stack([sg * x, front(x, zz_) - .0005, zz_], -1) * L, .0050 * L, n=10))  # the turned edge
+            zl = np.linspace(.690, .922, 30)  # the lapel, folded back over the chest
+            wl = np.interp(zl, [.690, .74, .80, .862, .868, .884, .890, .922], [.001, .014, .027, .036, .024, .022, .031, .020])
+            rows = []
+            for q, lift in ((0, .0015), (.04, .0060), (.5, .0075), (.96, .0050), (1, .0010)):
+                xq = gap(zl) + wl * q
+                rows.append(np.stack([sg * xq, front(xq, zl) - lift, zl], -1) * L)
+            trims.append(grid(np.stack(rows)))
+            xp = np.linspace(.050, .078, 9)  # a pocket
+            rows = [np.stack([sg * xp, front(xp, np.full(9, .612 + e)) - lift, np.full(9, .612 + e) + .003 * (xp - .05) / .03], -1) * L for e, lift in ((-.0055, .0005), (-.0050, .0035), (.0050, .0035), (.0055, .0005))]
+            trims.append(grid(np.stack(rows)))
+        for z in (.665, .605):
+            x = gap(np.array(z)) + .008
+            trims.append(ball(np.array([x, front(x, z) - .003, z]) * L, np.array([.0058, .0028, .0058]) * L, 12, 8, mat=2))
+        th = np.linspace(0, math.tau, 40)
+        rin = nr / L * 1.18
+        trims.append(tube(np.stack([np.cos(th) * rin, np.sin(th) * rin + .005, .926 + .006 * np.sin(th)], -1) * L, .0052 * L, n=10, caps=False, mat=3))  # the T-shirt's neck band
     if outfit == "sweater":
         th = np.linspace(0, math.tau, 40)
         rin = nr / L * 1.25
@@ -960,7 +1096,10 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         made.append(scarf(name, arm, L, nr, ts, wy, cols["accent"], rng))
     if trims:
         tp = Part.join(trims)
-        o = build_mesh(f"{name} trims", tp, [m_top, m_accent, ensure(f"{name} buttons", {"color": cols["accent"], "roughness": .3, "coat": .5})])
+        o = build_mesh(f"{name} trims", tp, [m_top, m_accent, ensure(f"{name} buttons", {"color": cols["accent"], "roughness": .3, "coat": .5}), *([m_tee] if m_tee else [])])
+        if "top" in fabrics:
+            box_uv(o.data, tp.v)
+            o.data.attributes.new("seam", "FLOAT", "POINT").data.foreach_set("value", np.ones(len(tp.v)))
         z, x = tp.v[:, 2] / L, tp.v[:, 0] / L
         down = smooth(.56, .36, z) * .92
         lr = smooth(-.055, .055, x)
@@ -969,8 +1108,23 @@ def character_stylized(name: str, age: Literal["child", "teen", "adult", "elder"
         sp = smooth(.60, .655, z) * (1 - ch)
         hp_ = 1 - np.maximum(down, 0) - ch - sp
         kneew = smooth(.33, .25, z) * .25 * down
-        add(o, {"hips": np.clip(hp_, 0, 1), "spine": sp, "chest": ch * (1 - nkw), "neck": ch * nkw, "thigh.L": (down - kneew) * lr, "thigh.R": (down - kneew) * (1 - lr),
-                "shin.L": kneew * lr, "shin.R": kneew * (1 - lr)})
+        if outfit == "jacket":  # edges, lapels and pockets move exactly as the cloth they are sewn to
+            from mathutils.kdtree import KDTree
+
+            (cloth, at), kd = body_cloth, KDTree(len(body_cloth[1]))
+            for i, q in enumerate(at):
+                kd.insert(q, i)
+            kd.balance()
+            near_ = [kd.find(q)[1] for q in tp.v]
+            sewn = {g_.name: np.zeros(len(tp.v)) for g_ in cloth.vertex_groups}
+            names_ = {g_.index: g_.name for g_ in cloth.vertex_groups}
+            for i, q in enumerate(near_):
+                for e in cloth.data.vertices[q].groups:
+                    sewn[names_[e.group]][i] = e.weight
+            add(o, sewn)
+        else:
+            add(o, {"hips": np.clip(hp_, 0, 1), "spine": sp, "chest": ch * (1 - nkw), "neck": ch * nkw, "thigh.L": (down - kneew) * lr, "thigh.R": (down - kneew) * (1 - lr),
+                    "shin.L": kneew * lr, "shin.R": kneew * (1 - lr)})
 
     # bring the arms down and make that the rest pose
     update()

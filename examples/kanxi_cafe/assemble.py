@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from cut import TEXT
+from said import LINES
 
 W, out, up = Path(sys.argv[1]), sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 1
 FPS, m = 24, json.loads((W / "marks.json").read_text())
@@ -24,10 +25,10 @@ for k, (_, _, _, _, a, b) in TEXT.items():
     last, n = f"v{n}", n + 1
 cmd += ["-i", str(W / "score.wav")]
 mix = [f"[{n}]aresample=48000[a0]"]
-for i, k in enumerate("abcdef"):
+for i, k in enumerate(LINES):
     cmd += ["-i", str(W / f"voices/{k}_cut.wav")]
     mix.append(f"[{n + 1 + i}]aresample=48000,aformat=channel_layouts=stereo,volume=1.05,adelay={round((m[k] - 1) / FPS * 1000)}:all=1[a{i + 1}]")
-mix.append("".join(f"[a{i}]" for i in range(7)) + f"amix=7:normalize=0:duration=first,atrim=0:{end},alimiter=limit=0.8:level=false:attack=3:release=80[a]")
+mix.append("".join(f"[a{i}]" for i in range(len(LINES) + 1)) + f"amix={len(LINES) + 1}:normalize=0:duration=first,atrim=0:{end},alimiter=limit=0.8:level=false:attack=3:release=80[a]")
 cmd += ["-filter_complex", ";".join(chain + mix), "-map", f"[{last}]", "-map", "[a]", "-c:v", "libx264", "-preset", "medium", "-crf", "17" if up == 1 else "22", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "256k" if up == 1 else "160k", "-t", str(end), "-movflags", "+faststart", out]
 subprocess.run(cmd, check=True)

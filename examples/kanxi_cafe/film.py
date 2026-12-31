@@ -43,15 +43,17 @@ if "remix" in sys.argv:
     raise SystemExit
 
 import cafe as C  # noqa: E402
+import romance  # noqa: E402
 from cafe import O, curve  # noqa: E402
 
 set_ = C.Cafe(K)
 kit = set_.kit
+love = romance.Romance(set_)
 KANXI, HIM = "Kanxi", "Him"
-K.character_stylized(name=KANXI, age="adult", build="slim", height=1.60, hair="long", hair_color="#1a100c", hair_length=.9, skin="#c98f68", eyes="#4a2a18", outfit="dress",
-                     colors={"top": "#a81f38", "accent": "#e8c07a", "shoes": "#5a2a20"}, extras=["scarf", "belt", "lashes"], face={"cheeks": 1.1, "nose": .85, "lips": 1.1})
-K.character_stylized(name=HIM, age="adult", build="average", height=1.72, hair="short", hair_color="#140d0a", skin="#b97f58", eyes="#3d2415", outfit="sweater",
-                     colors={"top": "#d69a3a", "bottom": "#2c3348", "shoes": "#3a2418"}, face={"jaw": .33})
+K.character_stylized(name=KANXI, age="adult", build="slim", height=1.60, hair="long", hair_color="#1a100c", hair_length=.9, skin="#c98f68", eyes="#4a2a18", outfit="sweater",
+                     colors={"top": "#c24a0e", "bottom": "#f3efe6", "accent": "#742606", "shoes": "#7a3f1d"}, fabrics={"top": "cable_knit", "bottom": "denim"}, extras=["scarf", "lashes", "loafers"], face={"cheeks": 1.1, "nose": .85, "lips": 1.1})
+K.character_stylized(name=HIM, age="adult", build="average", height=1.72, hair="short", hair_color="#140d0a", skin="#b97f58", eyes="#3d2415", outfit="jacket",
+                     colors={"top": "#121316", "inner": "#f5f3ee", "bottom": "#4a4d55", "accent": "#2a2c30", "shoes": "#3a1d10"}, fabrics={"top": "herringbone", "bottom": "wool_check"}, extras=["barrel", "loafers", "trimmed"], face={"jaw": .33})
 for m in bpy.data.materials:  # so many small lamps make shiny hair sparkle from frame to frame
     if m.name.endswith("hair strands"):
         next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Roughness"].default_value = .75
@@ -210,7 +212,7 @@ face(KANXI, "wonder", 10, .5, 1)
 face(KANXI, "tender", 12.6, .6, 14)
 look(KANXI, (1.1, 3.0, .7), 10.4, 11.8, 0)
 look(KANXI, (-1.1, 0, .7), 12.2, 13.6, 0)
-say("b", None, 11.0, "tender")
+say("b", None, 10.75, "tender")
 
 go(KANXI, .05, .4, 0, -4.4, 15.5, .98, k=0, arm=16)
 face(KANXI, "wonder", 15.5, .6, 1)
@@ -265,6 +267,7 @@ face(KANXI, "wonder", 36, .7, 1)
 face(KANXI, "tender", 38.2, .9, 16)
 arms(KANXI, [(36, "down"), (36.8, "down"), (37.9, "clasp"), (45, "clasp")], out=1, lead=0)
 cam("breath", 1, 36, 40, [(36, (.30, 2.10, 1.36), (-.1, 4.0, 1.33)), (40, (.16, 2.45, 1.36), (-.1, 4.0, 1.34))], 48, KANXI, 1.0, "Kanxi face", 3)
+say("p", KANXI, 37.1, "tender")
 look(KANXI, (1.2, -9, 5), 36, 37.6)
 look(KANXI, (-4, -1, 2.2), 37.8, 40)
 
@@ -286,7 +289,7 @@ look(KANXI, HIM, 45, 51.4)
 look(HIM, KANXI, 45.1, 46.9)
 face(HIM, "happy", 45.1, .8, 6)
 cam("proud", 1, 45, 51, [(45, (-.72, 2.55, 1.40), (TX, HY, 1.33)), (51, (-.80, 2.35, 1.40), (TX, HY, 1.33))], 46, HIM, 1.0, "Him face", 3.2, breath=.6)
-say("c", HIM, 45.8, "happy")
+say("c", HIM, 45.5, "happy")
 arms(HIM, [(45, "down"), (46.4, "down"), (47.0, "show"), (48.6, "show"), (49.3, "down"), (51, "down")], "L", out=1, lead=0)
 arms(HIM, [(45, "down"), (49.4, "down"), (49.9, "me"), (50.7, "me"), (51.2, "handle"), (51.5, "handle"), (52.3, "lifted"), (53.0, "lifted"), (54.2, "aside"), (60, "aside")], "R", out=1, lead=0)
 look(HIM, (1.2, -8, 2.5), 47.9, 49.1)
@@ -300,6 +303,7 @@ OPEN = 51.55
 face(HIM, "mischief", 51, .8, 4)
 face(HIM, "joy", 52.2, .7, 8)
 face(KANXI, "surprised", 51.9, .9, 4)
+say("q", KANXI, 52.15, "joy")
 look(KANXI, (TX + .20, TY, 1.05), 51.5, 56)
 cam("burger", 1, 54, 56.5, [(54, (-.62, 1.92, 1.22), (TX, TY, .99)), (56.5, (-.72, 1.74, 1.13), (TX, TY, 1.00))], 45, None, focus="Burger", fstop=4)
 face(KANXI, "joy", 55.4, 1.0, 10)
@@ -328,7 +332,7 @@ face(KANXI, "tender", 63, .7, 14)
 MID = (BX, BY - .1)
 TURN = ("hips", "spine", "chest")  # they half turn to each other, so the eyes do not have to do it alone
 body(HIM, 62.5, 90.2, [(62.5, 0), (64.0, 18), (84.0, 18), (85.6, 8), (90, 8)], TURN[1:], "y", 6, 1)
-body(KANXI, 66.0, 84.6, [(66.0, 0), (68.9, 0), (70.2, -16), (75.0, -16), (75.6, -6), (80, -6), (80.9, -14), (83.2, -12), (84.6, 0)], TURN[1:], "y", 6, 1)
+body(KANXI, 66.0, 85.4, [(66.0, 0), (68.9, 0), (70.2, -16), (75.0, -16), (75.6, -6), (80, -6), (80.9, -14), (84.3, -12), (85.4, 0)], TURN[1:], "y", 6, 1)
 cam("bench", 1, 60, 66, [(60, (1.75, -6.1, 1.35), (BX - .05, BY, 1.0)), (66, (1.55, -5.6, 1.30), (BX - .05, BY, 1.02))], 38, KANXI, .9, "Kanxi face", 5)
 FALLS = (1.2, -9, 2.6)
 HERS, HIS = (GX - .02, BY - .50, 1.10), (HX + .02, BY - .50, 1.20)  # looking at each other, cheated towards the lens so the eyes stay in view
@@ -338,10 +342,11 @@ look(HIM, HERS, 63.4, 79.6)
 face(HIM, "tender", 63.8, .8, 14)
 
 cam("best", 1, 66, 71.5, [(66, (1.42, -4.55, 1.17), (HX + .02, BY - .1, 1.14)), (71.5, (1.34, -4.38, 1.17), (HX + .02, BY - .1, 1.14))], 58, HIM, 1.0, "Him face", 3, breath=.5)
-say("d", HIM, 66.7, "tender", intensity=.9)
+say("d", HIM, 66.2, "tender", intensity=.9)
 look(KANXI, HIS, 68.9, 74.0)
 cam("hears", 1, 71.5, 75, [(71.5, (.52, -4.50, 1.13), (GX, BY - .1, 1.09)), (75, (.60, -4.32, 1.13), (GX, BY - .1, 1.09))], 58, KANXI, 1.0, "Kanxi face", 3, breath=.4)
 face(KANXI, "wonder", 71.5, .45, 1)
+say("r", KANXI, 72.7, "tender")
 face(KANXI, "tender", 72.4, 1.0, 20)
 face(KANXI, "happy", 73.9, .8, 16)
 cam("year", 1, 75, 80, [(75, (BX + .05, 1.15, 1.42), (1.15, -8, 1.75)), (80, (BX + .05, .60, 1.46), (1.15, -8, 1.95))], 30, None)
@@ -352,17 +357,18 @@ cam("ask", 1, 80, 85.5, [(80, (1.42, -5.15, 1.22), (BX - .03, BY, 1.03)), (85.5,
 face(HIM, "tender", 80, .8, 1)
 face(KANXI, "happy", 80, .7, 1)
 look(HIM, HERS, 80.4, 84.2)
-look(KANXI, HIS, 80.9, 82.9)
-say("e", HIM, 80.5, "tender")
-K.body_action(character=KANXI, action="nod", start=T(82.6))
-face(KANXI, "tender", 83.4, 1.0, 14)
-LEAN = [(83.2, 0), (84.7, 1), (90, 1)]
+look(KANXI, HIS, 80.9, 84.7)
+say("e", HIM, 80.2, "tender")
+say("s", KANXI, 83.55, "happy")
+K.body_action(character=KANXI, action="nod", start=T(83.5))
+face(KANXI, "tender", 84.6, 1.0, 10)
+LEAN = [(84.3, 0), (85.5, 1), (90, 1)]
 SIDE = 1
-body(KANXI, 83.2, 90.2, [(t, SIDE * 17 * v) for t, v in LEAN], ("spine", "chest"), "z", 6, 1)
-body(KANXI, 83.2, 90.2, [(t, SIDE * 20 * v) for t, v in LEAN], ("neck", "head"), "z", 6, 1)
-body(HIM, 84.0, 90.2, [(84.0, 0), (85.4, SIDE * 10), (90, SIDE * 10)], ("neck", "head"), "z", 6, 1)
+body(KANXI, 84.3, 90.2, [(t, SIDE * 17 * v) for t, v in LEAN], ("spine", "chest"), "z", 6, 1)
+body(KANXI, 84.3, 90.2, [(t, SIDE * 20 * v) for t, v in LEAN], ("neck", "head"), "z", 6, 1)
+body(HIM, 84.5, 90.2, [(84.5, 0), (85.6, SIDE * 10), (90, SIDE * 10)], ("neck", "head"), "z", 6, 1)
 face(HIM, "happy", 84.6, .7, 16)
-say("f", None, 86.2, "tender")
+say("f", None, 86.3, "tender")
 cam("last", 1, 85.5, 90, [(85.5, (BX - .1, .75, 1.55), (.85, -7, 1.7)), (90, (.45, 3.65, 1.80), (.55, -7, 1.75))], 28, None)
 face(KANXI, "tender", 85.6, 1, 4)
 
@@ -456,10 +462,12 @@ for i in range(44):
     else:
         curve(o, "scale", [(f, (.75 + .45 * math.sin(f * .07 + p),) * 3) for f in range(a, b, 8)])
 
+love.falling([(0, 1, T(28) - 1, 90), (1, T(28), END, 230)])
+
 # ---------------------------------------------------------------- light and air
 
-NIGHT, GLADE = ("#1c3a4a", "#0c1a34"), ("#2a4c5e", "#101f3e")
-mood += [(1, .045, *NIGHT), (T(28) - 1, .045, *NIGHT), (T(28), .018, *GLADE), (T(75), .018, *GLADE), (T(80), .020, "#34506a", "#15244a"), (END, .020, "#34506a", "#15244a")]
+NIGHT, GLADE = ("#2b3f5c", "#1a1b42"), ("#4a4a74", "#231f4e")
+mood += [(1, .045, *NIGHT), (T(28) - 1, .045, *NIGHT), (T(28), .018, *GLADE), (T(75), .018, *GLADE), (T(80), .020, "#5a5080", "#2a2458"), (END, .020, "#5a5080", "#2a2458")]
 K.light_add(type="SUN", name="Moon", location=[0, 0, 30], energy=2.4, color="#8fb4ff", rotation=[32, 12, -28])
 bpy.data.objects["Moon"].data.angle = math.radians(5)
 for n, target, a, b in gaze:
@@ -498,7 +506,7 @@ only([set_.path.empty, *set_.buttons[3:], yellow, *[x for q_ in set_.lamps for x
 only([set_.glade.empty], [(28, 91)])
 kit.fog.keys(mood, bg)
 for m in bpy.data.materials:
-    if not (m.get("nofog") or m.name.startswith(("Spark", "Fireflies", "String bulbs", "Kanxi eye", "Him eye"))):
+    if not (m.get("nofog") or m.name.startswith(("Spark", "Fireflies", "String bulbs", "Candle flame", "Beam", "Kanxi eye", "Him eye"))):
         kit.fog.wrap(m)
 
 for j, n in enumerate((KANXI, HIM)):  # blinks: chosen for the whole film, never on a cut
@@ -508,7 +516,7 @@ for j, n in enumerate((KANXI, HIM)):  # blinks: chosen for the whole film, never
             blink[f: f + 6] = (.55, 1, 1, .7, .35, .1)
         f += int(q.uniform(1.9, 4.6) * FPS)
     if n == KANXI:  # eyes closed, resting on his shoulder
-        blink[T(84.4): T(85.5)] = np.minimum(1, np.arange(T(85.5) - T(84.4)) / 9)
+        blink[T(84.95): T(85.5)] = np.minimum(1, np.arange(T(85.5) - T(84.95)) / 8)
     face_write(bpy.data.objects[n], 1, {f"blink.{s}": blink[1:END + 1] for s in "LR"}, 0)
 face_write(bpy.data.objects[KANXI], T(21.1), {"jaw_open": chew}, 2)
 K.spring_bones(character=KANXI, start=1, end=END)
@@ -518,6 +526,7 @@ K.comp_effect(effect="vignette", amount=.28)
 K.tone_map(transform="AgX", look="Medium High Contrast", exposure=.95, temperature=6500)
 S.render.use_motion_blur = False
 S.frame_start, S.frame_end = 1, END
+print("petals kept off the lens:", love.clear_lens())
 marks["END"], marks["open"], marks["new"] = END, T(OPEN), T(NEW)
 (OUT / "marks.json").write_text(json.dumps(marks))
 if "stage" in sys.argv:

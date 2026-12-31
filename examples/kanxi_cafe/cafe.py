@@ -435,7 +435,7 @@ class Cafe:
         kit = self.kit
         bulb, wire = kit.glow("String bulbs", "#ffb45a", 7), kit.iron
         eave = (-2.2, 2.55)
-        posts = [(3.3, 3.6, 3.1), (3.7, -1.3, 3.0), (-1.9, 4.7, 3.1), (-1.5, -3.9, 2.9)]
+        posts = [(3.3, 3.6, 3.1), (3.7, -1.3, 3.0), (-1.9, 4.7, 3.1), (-2.4, -4.1, 2.9)]
         for i, (x, y, h) in enumerate(posts):
             self.static(f"Light post {i}", tube([(0, 0, -.2), (.03, .02, h * .5), (0, 0, h)], [.045, .038, .03], n=10), [kit.bark], (x, y, 0))
         ends = [((eave[0], .9, eave[1]), posts[0]), ((eave[0], -1.0, eave[1]), posts[1]), ((eave[0], .9, eave[1]), posts[2]), (posts[2], posts[0]), (posts[0], posts[1]), ((eave[0], -2.9, eave[1]), posts[3]), (posts[3], posts[1])]

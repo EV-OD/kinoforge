@@ -15,7 +15,7 @@ from ..core.util import color as rgba
 from ..core.util import existing, obj, out_path, select_only
 from .materials import ensure, principled
 
-Kind = Literal["fabric", "knit", "leather", "skin", "scales", "brick", "cobblestone", "tiles", "roof_tiles", "wood", "bark", "stone", "sand",
+Kind = Literal["fabric", "knit", "cable_knit", "rib_knit", "jersey", "denim", "wool_check", "herringbone", "leather", "skin", "scales", "brick", "cobblestone", "tiles", "roof_tiles", "wood", "bark", "stone", "sand",
                "snow", "hammered_metal", "grass", "paper", "clay", "moss", "forest_floor", "mud", "vine", "leaf", "heart_leaf", "fern", "foliage"]
 MAKER = 3  # raise when a pattern changes, so old pictures are not reused
 CUTOUTS = {"leaf", "heart_leaf", "fern", "foliage"}  # one picture each, with an outline: for cards, not for tiling
@@ -208,6 +208,49 @@ def make(kind: str, n: int, rng):
         h = np.sqrt(np.clip(1 - (abs(abs(u) - .24) / .25) ** 2, 0, 1)) * (.45 + .55 * np.sin(v * np.pi) ** .7)
         h = h * .9 + .1 * abs(np.sin((x + y) * 190 * np.pi)) * h
         return h, .25 + .6 * h * (.7 + .3 * f2), .92 - .08 * h, ("#5b2630", "#b8616a"), .022
+    if kind in ("cable_knit", "rib_knit", "jersey"):
+        def loops(X, Y):  # one stitch per unit: two legs leaning together
+            u, w = X % 1 - .5, (Y + abs(X % 1 - .5) * 1.1) % 1
+            return np.sqrt(np.clip(1 - ((abs(u) - .24) / .25) ** 2, 0, 1)) * (.45 + .55 * np.sin(w * np.pi) ** .7)
+
+        fibre = .5 + .5 * np.sin((x * 3 + y) * 210 * np.pi + 7 * f1)
+        if kind == "jersey":
+            h = loops(x * 26, y * 34) * .8 + .2 * f1
+            return h, .4 + .45 * h + .15 * f2, .90 - .06 * h, ("#c9c7c2", "#f5f3ee"), .003
+        if kind == "rib_knit":
+            q = (x * 5) % 1 - .5
+            h = np.sqrt(np.clip(1 - (q / .40) ** 2, 0, 1)) * (.55 + .45 * loops(x * 15, y * 11))
+            return h, np.clip(.05 + .8 * h + .12 * (f2 - .5) + .08 * fibre, 0, 1), .93 - .08 * h, ("#5b2630", "#b8616a"), .030
+        back = .10 + .14 * abs(np.sin(x * 20 * np.pi) * np.sin(y * 20 * np.pi + (np.floor(x * 20) % 2) * np.pi / 2))
+        h = back
+        for s in (1, -1):  # two ropes that cross over each other
+            c = .25 + s * .078 * np.cos(tau * y)
+            q = (x - c) / .092
+            rope = np.sqrt(np.clip(1 - q * q, 0, 1)) * (.70 + .22 * s * np.sin(tau * y))
+            h = np.maximum(h, rope * (.62 + .38 * loops((x - c) * 21 + .5, y * 20)))
+        for c in (.56, .94):  # a plain rib each side, seed stitch between them
+            q = (x - c) / .042
+            h = np.maximum(h, np.sqrt(np.clip(1 - q * q, 0, 1)) * .52 * (.6 + .4 * loops((x - c) * 24 + .5, y * 20)))
+        i, j = np.floor((x - .61) * 24), np.floor(y * 24)
+        seed = np.where((x > .61) & (x < .89), (.22 + .26 * ((i + j) % 2)) * abs(np.sin((x - .61) * 24 * np.pi) * np.sin(y * 24 * np.pi)) ** .5, 0)
+        h = np.maximum(h, seed)
+        return h, np.clip(.04 + .88 * h + .14 * (f2 - .5) + .08 * fibre, 0, 1), .94 - .10 * h, ("#5b2630", "#b8616a"), .060
+    if kind in ("denim", "wool_check", "herringbone"):
+        n_ = {"denim": 36, "wool_check": 50, "herringbone": 28}[kind]
+        lean = y
+        if kind == "herringbone":
+            q = (x * 4) % 1
+            lean = np.where((x * 4) % 2 < 1, y + q / 4, y - q / 4 + .25)
+            wave_ = abs(np.sin(lean * n_ * np.pi))
+        else:
+            wave_ = abs(np.sin((x + y) * n_ * np.pi))
+        slub = np.clip(.5 + .9 * (np.repeat(rng.random((n, 1)), n, 1) - .5) * .5 + .9 * (np.repeat(rng.random((1, n)), n, 0) - .5) * .5, 0, 1)  # threads are never equally thick
+        h = wave_ ** .7 * .8 + .2 * f1
+        tone = .22 + .45 * wave_ + .30 * (slub - .5) + .18 * (f1 - .5)
+        if kind == "wool_check":  # fine lines crossing, four to the hand
+            fine = lambda t: gauss_(((t * 2) % 1 - .5) / .022) * .55 + gauss_(((t * 2) % 1 - .30) / .012) * .35  # noqa: E731
+            tone = tone * .8 + np.maximum(fine(x), fine(y)) * (.6 + .4 * wave_)
+        return h, np.clip(tone, 0, 1), .88 - .08 * h, ("#2a2d33", "#6a6f79"), .006
     if kind == "leather":
         d1, d2, _ = cells(n, 42, rng)
         e = sm(.02, .28, d2 - d1)

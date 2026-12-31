@@ -16,7 +16,7 @@ from .figure import MOUTH_Z, NOSE_Z, Head, Part, ball, gauss, smooth, tube, unit
 CENTRE = np.array([0, 0, .5])
 WHORL = unit(np.array([-.13, .50, .86]))  # behind the top of the head and a little to one side, as on most people
 STYLES = ("short", "bob", "long", "bun", "pigtails", "curly", "bald")
-BEARDS = ("beard", "goatee", "moustache", "stubble")
+BEARDS = ("beard", "goatee", "moustache", "stubble", "trimmed")
 
 
 @dataclass
@@ -236,7 +236,28 @@ def hair(head: Head, style: str, rng, *, length=1.0, volume=1.0, recede=0.0, den
     skull = Skull(head)
     {"short": _short, "curly": _curly, "bob": _loose, "long": _loose, "bun": _tied, "pigtails": _tied}[style](
         g, skull, style, rng, length, volume, recede, density, list(body))
+    _under(g, skull, style, rng, recede, density)
     return g
+
+
+def _under(g, skull, style, rng, recede, density):
+    """The undercoat: short hair lying flat on the scalp, combed like the hair above it, so no skin shows where that parts or lifts."""
+    loose = style in ("bob", "long")
+    px = {"bob": .10, "long": .13}.get(style, 0)
+
+    def parting(y):
+        return px * smooth(.5, -.3, y)
+
+    d, _, _, edge = scalp_roots(rng, int(6400 * density), recede, part=parting if loose else None)
+    side = np.where(d[:, :1] > parting(d[:, 1:2]) + rng.normal(0, .022, (len(d), 1)), 1.0, -1.0) * np.array([1.0, 0, 0])
+
+    def flow(q, p, k):
+        up = smooth(.25, .85, q[:, 2:])
+        return tangent(q, side + np.array([0, .42, -.2])) * up + tangent(q, side * .5 + np.array([0, .55, -.8])) * (1 - up) if loose else whorl_flow(q)
+
+    L, H = .075 + .05 * smooth(0, .2, edge), .003 + .007 * rng.random(len(d))
+    p = grow(skull, d, flow(d, None, 0) + d * .12, L, lambda k: H * min(1, k * 3), 6, flow=flow, stiff=.4, hug=.9)
+    _add(g, frizz(p, rng, .003), rng, np.zeros(len(d), int), .25 + .3 * rng.random(len(d)), edge, width=1.7)
 
 
 def _add(g, p, rng, own, layer, edge=None, group="", width=1.0):
@@ -292,7 +313,7 @@ def _loose(g, skull, style, rng, length, volume, recede, density, body):
 
     d, az, el, edge = scalp_roots(rng, n, recede, part=parting)
     layer = rng.random(len(d)) ** .75
-    side = np.where(d[:, 0] > parting(d[:, 1]) + rng.normal(0, .006, len(d)), 1.0, -1.0)
+    side = np.where(d[:, 0] > parting(d[:, 1]) + rng.normal(0, .006 if bob else .020, len(d)), 1.0, -1.0)
     fringe = bob & (np.abs(az) < .85) & (el > .72)
     side3 = side[:, None] * np.array([1.0, 0, 0])
     limit = 1.02 if bob else .98
@@ -474,6 +495,10 @@ def beard_zone(head: Head, v, az, style="beard"):
     chin = gauss(x / .135) * smooth(.20, .10, z)
     if style == "moustache":
         ck = ck * 0
+    if style == "trimmed":  # a narrow moustache and a small beard on the point of the chin, bare between, thin along the jaw
+        mo = mo * smooth(mw * 1.20, mw * .90, ax) * smooth(.044, .026, lz - .010 * smooth(.02, .05, ax)) * 1.6
+        tuft = .42 * smooth(.135, .030, ax) * smooth(MOUTH_Z - .074, MOUTH_Z - .125, z + .10 * ax)
+        ck = np.clip(ck * .004 * smooth(.20, .10, z) + tuft * smooth(-.10, -.20, v[..., 1]) + .12 * gauss(ax / .014) * smooth(-.034, -.044, lz), 0, 1)
     if style == "goatee":
         ck = ck * smooth(mw * 1.5, mw * 1.25, ax) * smooth(-.18, -.24, v[..., 1])
     return np.clip(mo + ck, 0, 1), mo, ck, chin
@@ -482,7 +507,7 @@ def beard_zone(head: Head, v, az, style="beard"):
 def beard(head: Head, rng, *, style="beard", length=1.0, density=1.0):
     """Facial hair on the skin: strands, and where each is rooted (for the jaw to carry it). Returns Strands and roots."""
     stub = style == "stubble"
-    n = int((5200 if stub else 3700) * density)
+    n = int((5200 if stub else 2500 if style == "trimmed" else 3700) * density)
     m = n * 14
     az, el = rng.uniform(-1.55, 1.55, m), np.arcsin(rng.uniform(-1, .05, m))
     v = head.surface(az, el)
@@ -504,6 +529,9 @@ def beard(head: Head, rng, *, style="beard", length=1.0, density=1.0):
     L = np.where(is_mo, .058 + .24 * ax, .035 + .085 * jaw + .085 * chin) * length * rng.uniform(.72, 1.12, len(v))
     layer = rng.random(len(v))
     H = np.where(is_mo, .010 + .014 * layer, (.006 + .030 * jaw + .016 * chin) * (.3 + .7 * layer)) * min(1.3, length ** .5)
+    if style == "trimmed":
+        L = np.where(is_mo, .022 + .07 * ax, .018 + .020 * chin) * length * rng.uniform(.7, 1.15, len(v))
+        H = .002 + .005 * layer
     if stub:
         L, H = np.full(len(v), .012) * rng.uniform(.6, 1.2, len(v)), np.full(len(v), .004)
     k = 4 if stub else 7
@@ -529,10 +557,10 @@ def beard(head: Head, rng, *, style="beard", length=1.0, density=1.0):
         if len(b):
             p[b], o2 = clump(p[b], rng, 170, .50, power=1.3, ragged=.08)
             own[b] = o2 + 60
-            p[b] = curl(p[b], o2, rng, .0045 + .004 * min(length, 2), .9, start=.1, tight=.8)
+            p[b] = curl(p[b], o2, rng, .0015 if style == "trimmed" else .0045 + .004 * min(length, 2), .9, start=.1, tight=.8)
         p = frizz(p, rng, .0050 * min(1.5, length))
     edge = np.clip(np.maximum(mo, ck), .4, 1)
-    return Strands(p, tones(own, rng, layer), (.60 if stub else 1.0) * edge * rng.uniform(.8, 1.25, len(p))), v
+    return Strands(p, tones(own, rng, layer), (.60 if stub else .72 if style == "trimmed" else 1.0) * edge * rng.uniform(.8, 1.25, len(p))), v
 
 
 def strips(s: Strands, radius, mat=0) -> Part:
@@ -561,8 +589,8 @@ def shade(head: Head, part: Part, *, style="short", beard_style="", recede=0.0, 
     # hairline() speaks in the head's own angles; the difference is small on the scalp
     s = np.zeros(len(v))
     if style != "bald":
-        s = .94 * smooth(.0, .13, el - hairline(az, recede) - .01)
+        s = .985 * smooth(-.02, .09, el - hairline(az, recede) - .01)
     if beard_style:
         dens = beard_zone(head, v, az, "beard" if beard_style == "stubble" else beard_style)[0] * (v[:, 1] < .15)
-        s = np.maximum(s, dens * (.42 if beard_style == "stubble" else .72))
+        s = np.maximum(s, dens * {"stubble": .42, "trimmed": .55}.get(beard_style, .72))
     part.tint[:, 3] = 1 - s
