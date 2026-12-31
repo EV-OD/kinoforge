@@ -15,7 +15,7 @@ from ..core.util import color as rgba
 from ..core.util import existing, obj, out_path, select_only
 from .materials import ensure, principled
 
-Kind = Literal["fabric", "knit", "cable_knit", "rib_knit", "jersey", "denim", "wool_check", "herringbone", "leather", "skin", "scales", "brick", "cobblestone", "tiles", "roof_tiles", "wood", "bark", "stone", "sand",
+Kind = Literal["fabric", "knit", "cable_knit", "rib_knit", "jersey", "denim", "wool_check", "herringbone", "plaid", "leather", "skin", "scales", "brick", "cobblestone", "tiles", "roof_tiles", "wood", "bark", "stone", "sand",
                "snow", "hammered_metal", "grass", "paper", "clay", "moss", "forest_floor", "mud", "vine", "leaf", "heart_leaf", "fern", "foliage"]
 MAKER = 3  # raise when a pattern changes, so old pictures are not reused
 CUTOUTS = {"leaf", "heart_leaf", "fern", "foliage"}  # one picture each, with an outline: for cards, not for tiling
@@ -235,6 +235,18 @@ def make(kind: str, n: int, rng):
         seed = np.where((x > .61) & (x < .89), (.22 + .26 * ((i + j) % 2)) * abs(np.sin((x - .61) * 24 * np.pi) * np.sin(y * 24 * np.pi)) ** .5, 0)
         h = np.maximum(h, seed)
         return h, np.clip(.04 + .88 * h + .14 * (f2 - .5) + .08 * fibre, 0, 1), .94 - .10 * h, ("#5b2630", "#b8616a"), .060
+    if kind == "plaid":  # a wool scarf: camel with black, cream and red, every thread its own colour, woven in twill
+        m_ = 200
+        hue = np.array([rgba(c, linear=False)[:3] for c in ("#b27a40", "#1d1b1c", "#d8cdbd", "#a8152a")])
+        q = (np.arange(m_) + .5) / m_
+        own = np.zeros(m_, int)
+        for lo, hi, c in ((.34, .47, 1), (.47, .66, 2), (.66, .79, 1), (.05, .085, 3), (.115, .15, 3)):
+            own[(q >= lo) & (q < hi)] = c
+        ix, iy = np.minimum((x * m_).astype(int), m_ - 1), np.minimum((y * m_).astype(int), m_ - 1)
+        over = (ix + iy) % 4 < 2
+        h = np.abs(np.sin((x + y) * m_ / 4 * np.pi)) ** .6 * .7 + .3 * f1
+        col = np.where(over[..., None], hue[own[ix]], hue[own[iy]]) * (.72 + .36 * h + .16 * (f2 - .5))[..., None]
+        return h, h, .92 - .05 * h, ("#5a3a1c", "#c89a62"), .006, {"color": np.clip(col, 0, 1)}
     if kind in ("denim", "wool_check", "herringbone"):
         n_ = {"denim": 36, "wool_check": 50, "herringbone": 28}[kind]
         lean = y

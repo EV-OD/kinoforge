@@ -4,7 +4,7 @@ A New Year film, 1:30. The final file: `film.py stage`, render `out/stage.blend`
 Everything spoken or written on screen is Nepali. Both are in their twenties. He says little and means it.
 
 **Look.** Deep blue-green night, warm amber lamps. Red rhododendrons (लालीगुराँस) with tiny bulbs line the path; the café opens into purple dusk, paper lanterns, candles, a rose arch over the bench and lotus lamps on the water.
-**Kanxi.** Dark orange cable-knit sweater, deeper orange scarf, white denim, long black hair.
+**Kanxi.** Her nickname; her real name is Smriti (स्मृति, which also means memory). Mustard cardigan over a white ribbed top, camel checked scarf, wide cream trousers, flower and pearl earrings, long black hair.
 **Him.** Black jacket open over a white T-shirt, checked barrel trousers, brown loafers, thin moustache and a small beard on the chin.
 **Voices.** Real Nepali voices from Piper: `ne_NP-google-medium` speaker 4 for her (CC BY-SA 4.0, credit Google), `ne_NP-chitwan-medium` for him (CC0), smoothed by `clean.py`.
 **A song instead of the flute.** `bansuri.compose(..., song=file, song_at=1.0)` makes a second score, and `assemble.py` takes its name as the last argument. The song itself is not in this repository.
@@ -24,12 +24,12 @@ Everything spoken or written on screen is Nepali. Both are in their twenties. He
 | 0:36 | Her face. She forgets to breathe | Close, slowly in | यो त... सपना जस्तै छ। | |
 | 0:40 | The sign with her name. A table for two. He straightens his collar for the fourth time | Slides along the café | sign: कान्छीको क्याफे | |
 | 0:45 | He sees her. Speaks too proudly | Medium on him | तिमीलाई मन पर्ने सबै कुरा यहीँ छ: बर्गर, चकलेट, झरना... अनि म। | |
-| 0:51 | He lifts the silver cover. A giant burger, with a sparkler in it | Both, across the table | ओहो! बर्गर! | cover rings, sparkler |
+| 0:51 | He leans over, closes his fingers round the knob and lifts the silver cover straight up, then out to his side. A giant burger with a sparkler in it, and a small card: स्मृतिको लागि (for Smriti) | Both, across the table | ओहो! बर्गर! | cover rings, sparkler |
 | 0:54 | The burger, chocolates all round it | Close | | |
 | 0:56.5 | She bursts out laughing, and then so does he | Medium on her | | |
 | 1:00 | A bench by the water. They watch it. He looks at her instead | From the water, both | | drum stops; water softens |
-| 1:06 | He says it | Close on him | २०२६ मा मेरो जीवनमा भएको सबैभन्दा राम्रो कुरा तिमी हौ। | flute alone |
+| 1:06 | He says it | Close on him | २०२६ को मेरो सबैभन्दा मिठो स्मृति... तिमी हौ। | flute alone |
 | 1:11.5 | She hears it, and answers | Close on her | मेरो पनि... तिमी नै हौ। | silence, one long note |
-| 1:15 | In the mist of the falls: २०२६. The last number turns: २०२७. Fireflies rise | From behind them | २०२६ → २०२७ | bell for midnight, music returns |
+| 1:15 | In the mist of the falls: २०२६. The last number turns: २०२७. Fireflies gather and write स्मृति above it | From behind them | २०२६ → २०२७ | bell for midnight, music returns |
 | 1:20 | He asks. She nods and rests her head on his shoulder | From the water, both | २०२७ मा साँच्चिकै यस्तै ठाउँ जाऔँ है? · हुन्छ... जाऔँ। | |
-| 1:25.5 | The two of them, the falls, the lights | Slowly back and up | नयाँ वर्षको शुभकामना, कान्छी। | last note |
+| 1:25.5 | The two of them, the falls, the lights | Slowly back and up | नयाँ वर्षको शुभकामना, मेरी स्मृति। | last note |

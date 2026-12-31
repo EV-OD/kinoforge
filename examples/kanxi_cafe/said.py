@@ -23,11 +23,11 @@ LINES = {
     "p": ("यो त... सपना जस्तै छ।", "This is like a dream.", 1.3, HER),
     "c": ("तिमीलाई मन पर्ने सबै कुरा यहीँ छ। बर्गर, चकलेट, झरना... अनि म।", "Everything you like is here. Burger, chocolate, waterfall... and me.", 1.0, HIM),
     "q": ("ओहो! बर्गर!", "Oh! A burger!", 1.3, HER),
-    "d": ("दुई हजार छब्बीसमा, मेरो जीवनमा भएको सबैभन्दा राम्रो कुरा... तिमी हौ।", "The best thing that happened to me in 2026 is you.", .88, HIM),
+    "d": ("दुई हजार छब्बीसको, मेरो सबैभन्दा मिठो स्मृति... तिमी हौ।", "My sweetest memory (smriti, her real name) of 2026 is you.", .88, HIM),
     "r": ("मेरो पनि... तिमी नै हौ।", "Mine too... it is you.", 1.3, HER),
     "e": ("दुई हजार सत्ताइसमा, साँच्चिकै यस्तै ठाउँ जाऔँ है?", "In 2027, let's really go to a place like this?", 1.0, HIM),
     "s": ("हुन्छ... जाऔँ।", "Yes... let's go.", 1.3, HER),
-    "f": ("नयाँ वर्षको शुभकामना, कान्छी।", "Happy New Year, Kanxi.", .97, HIM),
+    "f": ("नयाँ वर्षको शुभकामना, मेरी स्मृति।", "Happy New Year, my Smriti.", .97, HIM),
 }
 
 

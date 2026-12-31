@@ -485,7 +485,7 @@ class Cafe:
         self.burger = burger(kit)
         self.burger.location = O(1, x, y, TOP + .009)
         prof = [(.232 * math.cos(t), .02 + .355 * math.sin(t)) for t in np.linspace(0, 1.45, 18)]
-        dome = Part.join([lathe(56, [(.245, .008), (.246, .016), *prof]), lathe(20, [(.010, .370), (.010, .395), (.026, .405), (.030, .420), (.020, .436), (.004, .440)])])
+        dome = Part.join([lathe(56, [(.245, .008), (.246, .016), *prof]), lathe(28, [(.011, .370), (.011, .403), (.018, .409), (.027, .419), (.031, .435), (.027, .451), (.016, .461), (.003, .464)])])
         self.dome = build_mesh("Silver cover", dome, [silver])
         self.dome.location = O(1, x, y, TOP)
         r = np.random.default_rng(2)
@@ -495,7 +495,7 @@ class Cafe:
             a, q = i / 34 * math.tau + r.normal(0, .04), r.uniform(.285, .36)
             self.ring.append(chocolate(self.choc, cs[i % 6], O(1, x + math.cos(a) * q, y + math.sin(a) * q, TOP + .012), (r.normal(0, .08), r.normal(0, .08)), .10))
         # the sparkler
-        sx, sy, sz = x + .03, y + .02, TOP + .30
+        sx, sy, sz = x + .03, y + .02, TOP + .205
         self.static("Sparkler wire", tube([(sx, sy, sz - .03), (sx + .015, sy, sz + .15)], .0022, n=6), [kit.iron])
         self.tip = (sx + .015, sy, sz + .15)
         hot = kit.glow("Spark", "#ffd27a", 22)
@@ -514,6 +514,33 @@ class Cafe:
         kit.K.light_add(type="POINT", name="Spark light", location=list(O(1, *self.tip)), energy=0, color="#ffcf86", size=.05)
         self.spark_light = bpy.data.objects["Spark light"]
         self.spark_light.data.use_shadow = False
+
+    def name_in_lights(self):
+        """Her real name over the waterfall, written by fireflies: scattered points that a shape key gathers into letters."""
+        im = bpy.data.images.load(str(Path(__file__).resolve().parent / "out" / "text" / "smriti.png"))
+        w, h = im.size
+        a = np.array(im.pixels[:]).reshape(h, w, 4)[..., 3]
+        r = np.random.default_rng(27)
+        ys, xs = np.nonzero(a > .6)
+        kept, near = [], h * .021
+        for i in r.permutation(len(xs)):  # evenly spread, so every stroke stays readable
+            q = np.array([xs[i], ys[i]], float)
+            if not kept or ((np.array(kept) - q) ** 2).sum(1).min() > near ** 2:
+                kept.append(q)
+        high, out, glow = 1.42, [], self.kit.glow("Name lights", "#ff8a24", 6)
+        p = np.array([(-(x - w / 2) / h * high, 0, y / h * high) for x, y in kept])
+        for i in range(3):
+            of = p[i::3]
+            balls = [ball((0, 0, 0), (s, s, s), 8, 6) for s in r.uniform(.013, .020, len(of))]
+            word = np.concatenate([b.v + q for b, q in zip(balls, of)])
+            for b in balls:
+                b.v = b.v * .15 + (r.uniform(-3.6, 3.6), r.uniform(-.4, 1.6), r.uniform(-1.9, 1.4))
+            o = build_mesh(f"Name lights {i}", Part.join(balls), [glow])
+            o.shape_key_add(name="Basis")
+            o.shape_key_add(name="Word").data.foreach_set("co", word.ravel())
+            o.location, o.visible_shadow = O(1, FALL_X, -6.9, 2.70), False
+            out.append(o)
+        return out
 
     def flowers(self):
         kit, r = self.kit, np.random.default_rng(31)

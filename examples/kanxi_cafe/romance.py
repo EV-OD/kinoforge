@@ -2,6 +2,7 @@
 pool, lanterns, falling petals, and a café and a table that somebody took a long time over."""
 
 import math
+from pathlib import Path
 
 import bpy
 import cafe as C
@@ -267,6 +268,24 @@ class Romance:
             o = self.g.add(me, at, (0, 0, self.r.uniform(0, 6)), s)
             o.visible_shadow = me is not self.flame_kit[-1]
 
+    def card(self, x, y):
+        """A small folded card on the table, with her real name on it."""
+        w, h, lean = .078, .082, .024
+        sheets = Part.join([grid(np.array([[(-w, s * lean, 0), (w, s * lean, 0)], [(-w, 0, h), (w, 0, h)]])) for s in (-1, 1)])
+        turn = math.radians(139)  # its face looks between the two cameras that see it
+        self.c.static("Name card", sheets, [self.kit.mat("Card paper", "#fbf1dc", .8)], (x, y, TOP + .002), turn)
+        ink = self.kit.mat("Card ink", "#8a1f2b", .6)
+        im = ink.node_tree.nodes.new("ShaderNodeTexImage")
+        im.image = bpy.data.images.load(str(Path(__file__).resolve().parent / "out" / "text" / "card.png"))
+        ink.node_tree.links.new(im.outputs[1], shader(ink).inputs["Alpha"])
+        ink.surface_render_method = "BLENDED"
+        hw = w * .90
+        hh = hw * im.image.size[1] / im.image.size[0]
+        n, up = np.array([0, -h, lean]) / math.hypot(h, lean), np.array([0, lean, h]) / math.hypot(h, lean)
+        mid = np.array([0, -lean / 2, h / 2]) + n * .0012
+        v = np.array([[mid + up * hh * q + (s * hw, 0, 0) for s in (-1, 1)] for q in (-1, 1)])
+        self.c.static("Name on the card", grid(v, uv=np.array([[(0, 0), (1, 0)], [(0, 1), (1, 1)]], float)), [ink], (x, y, TOP + .002), turn)
+
     def candles(self):
         r = self.r
         self.flame_kit = candle(self.kit)
@@ -483,15 +502,16 @@ class Romance:
             self.g.add(self.rose[(0, 1, 0, 2, 3, 0, 1, 2)[i]], p, (-.5 * math.sin(q) * (i > 0), .5 * math.cos(q) * (i > 0), 0), .62)
             self.g.add(self.leaves(), (p[0], p[1], p[2] - .035), (r.normal(0, .3), r.normal(0, .3), r.uniform(0, 6)), .42)
         shake, froth = kit.mat("Strawberry shake", "#f58fa4", .35, subsurface=.4), grain(kit.mat("Froth", "#fff3ec", .6, subsurface=.4), 60, .5)
-        for j, (dx, dy) in enumerate(((-.375, .10), (.375, .12))):
+        for j, (dx, dy) in enumerate(((-.375, .10), (-.02, -.42))):
             st(f"Shake {j}", Part.join([lathe(24, [(.024, .010), (.034, .135), (.004, .136)]), ball((0, 0, .142), (.033, .033, .022), 16, 10, mat=1), ball((.008, 0, .170), (.010,) * 3, 12, 8, mat=2),
                                         tube([(-.012, 0, .05), (-.022, .01, .225), (-.040, .015, .245)], .0045, n=8, mat=3)]), [shake, froth, bpy.data.materials["Cherry"], kit.mat("Straw", "#d0202c", .4)], (x + dx, y + dy, TOP))
             st(f"Shake glass {j}", lathe(28, [(.004, 0), (.032, 0), (.028, .010), (.038, .150), (.036, .150)]), [bpy.data.materials["Jar glass"]], (x + dx, y + dy, TOP)).visible_shadow = False
-        self.light((x + .27, y - .31, TOP), .8)
+        self.light((x + .34, y - .16, TOP), .8)
+        self.card(x + .23, y - .34)
         self.light((x - .20, y - .37, TOP), .8)
         for o in self.c.ring:  # sweets make room for all this
             p = np.array(o.location) - np.array(O(1, x, y, 0))
-            if min(math.hypot(p[0] + .34, p[1] + .16) - .055, math.hypot(p[0] + .375, p[1] - .10) - .055, math.hypot(p[0] - .375, p[1] - .12) - .055, math.hypot(p[0] - .27, p[1] + .31) - .045, math.hypot(p[0] + .20, p[1] + .37) - .045) < 0:
+            if min(math.hypot(p[0] + .34, p[1] + .16) - .055, math.hypot(p[0] + .375, p[1] - .10) - .055, math.hypot(p[0] + .02, p[1] + .42) - .055, math.hypot(p[0] - .23, p[1] + .34) - .10, math.hypot(p[0] - .34, p[1] + .16) - .045, math.hypot(p[0] + .20, p[1] + .37) - .045) < 0:
                 o.location.x, o.location.y = O(1, x + p[0] * .80, y + p[1] * .80)[:2]
         # the burger, good enough to eat
         M = bpy.data.materials

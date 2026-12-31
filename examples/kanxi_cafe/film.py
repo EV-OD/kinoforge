@@ -12,7 +12,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Quaternion, Vector
 
 HERE = Path(globals().get("__file__", "examples/kanxi_cafe/film.py")).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -20,9 +20,10 @@ K = kf  # noqa: F821
 K.project_new()
 
 import cut  # noqa: E402
+import looks  # noqa: E402
 import said  # noqa: E402
 
-from kinoforge.core.motion import ArmPose, arm_track, ease, rot, write_curves  # noqa: E402
+from kinoforge.core.motion import ArmPose, arm_basis, arm_track, ease, finger_basis, rot, write_curves  # noqa: E402
 from kinoforge.tools.animation import fcurves  # noqa: E402
 from kinoforge.tools.performance import Rig, face_write, overlay, ramp, root_state  # noqa: E402
 
@@ -50,10 +51,8 @@ set_ = C.Cafe(K)
 kit = set_.kit
 love = romance.Romance(set_)
 KANXI, HIM = "Kanxi", "Him"
-K.character_stylized(name=KANXI, age="adult", build="slim", height=1.60, hair="long", hair_color="#1a100c", hair_length=.9, skin="#c98f68", eyes="#4a2a18", outfit="sweater",
-                     colors={"top": "#c24a0e", "bottom": "#f3efe6", "accent": "#742606", "shoes": "#7a3f1d"}, fabrics={"top": "cable_knit", "bottom": "denim"}, extras=["scarf", "lashes", "loafers"], face={"cheeks": 1.1, "nose": .85, "lips": 1.1})
-K.character_stylized(name=HIM, age="adult", build="average", height=1.72, hair="short", hair_color="#140d0a", skin="#b97f58", eyes="#3d2415", outfit="jacket",
-                     colors={"top": "#121316", "inner": "#f5f3ee", "bottom": "#4a4d55", "accent": "#2a2c30", "shoes": "#3a1d10"}, fabrics={"top": "herringbone", "bottom": "wool_check"}, extras=["barrel", "loafers", "trimmed"], face={"jaw": .33})
+K.character_stylized(name=KANXI, **looks.KANXI)
+K.character_stylized(name=HIM, **looks.HIM)
 for m in bpy.data.materials:  # so many small lamps make shiny hair sparkle from frame to frame
     if m.name.endswith("hair strands"):
         next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Roughness"].default_value = .75
@@ -67,24 +66,103 @@ def tree(o):
 # ---------------------------------------------------------------- directing
 
 P = ArmPose
+# a sweet held between the pads of thumb and first finger, and a round knob inside a ring of fingertips: solved from the bones
+SWEET = dict(index=(22, 30, 12, -1), middle=(16, 26, 14, 0), ring=(26, 36, 18, -2), pinky=(34, 42, 22, -4), thumb=(19, 24, 23, 4))
+KNOB = dict(index=(60, 36, 16, 2), middle=(63, 70, 26, -3), ring=(41, 28, 10, -5), pinky=(40, 34, 18, -11), thumb=(45, 36, 23, 29))
+KNOB_AT = Vector((.0803, .0719, .0143))  # its middle, in the hand's own bone
+KNOB_OPEN = {f: tuple(v * k for v, k in zip(q, (.55, .6, .6, 1))) for f, q in KNOB.items()}
+ONTO = ((-.25, .95, -.12), (-.02, -.13, -1))  # the palm comes down on it
 POSE = {
-    "down": P((.15, .05, -.975), (0, .15, -1), (-1, 0, 0), "relaxed"),
-    "study": P((-.26, .50, -.08), (-.45, .60, .65), (-.3, -.9, .25), "pinch"),
-    "mouth": P((-.12, .42, .20), (-.72, -.22, .62), (-.2, -.95, .1), "pinch"),
-    "keep": P((-.02, .56, -.36), (-.35, .85, .40), (-.3, -.7, .6), "pinch"),
-    "pocket": P((.06, .02, -.82), (-.25, .25, -1), (-1, -.1, 0), "cup"),
-    "collar": P((-.36, .30, .02), (-.75, .05, .65), (-.2, -1, 0), "pinch"),
+    "pass": P((.24, .42, -.76), (-.05, .45, -.88), (-1, .1, 0), "relaxed"),
+    "ready": P((.02, .52, -.52), (-.25, .95, -.15), (-.1, -.1, -1), "relaxed"),
+    "hug": P((-.26, .53, -.44), (-.97, .02, .08), (0, -1, 0), "flat"),
+    "down": P((.27, .06, -.95), (0, .15, -1), (-1, 0, 0), "relaxed"),
+    "reach": P((-.10, .60, -.60), (-.20, .95, -.20), (0, -.2, -1), SWEET),
+    "knee": P((.02, .52, -.66), (-.1, .55, -.83), (-.25, -.80, -.55), "relaxed"),
+    "study": P((-.20, .58, -.16), (-.62, .55, .25), (-.05, -.45, .90), SWEET),
+    "near": P((-.10, .50, .10), (-.90, .30, .28), (-.05, -.62, .78), SWEET, (.30, -.2, -.95)),
+    "mouth": P((-.12, .42, .20), (-.90, .25, .28), (0, -.74, .67), SWEET, (.30, -.2, -.95)),
+    "keep": P((.0, .60, -.38), (-.45, .85, .20), (0, -.25, .95), SWEET),
+    "pocket": P((.20, .08, -.88), (-.05, .25, -1), (-1, .1, 0), SWEET),
+    "collar": P((-.13, .42, .02), (-.62, .10, .75), (-.2, -1, 0), "pinch"),
     "show": P((.62, .50, -.12), (.55, .80, .10), (.1, -.1, 1), "open"),
     "me": P((-.44, .34, -.20), (-.90, .10, .25), (0, -1, .05), "flat"),
-    "handle": P((-.30, .66, -.24), (-.2, .92, -.25), (-.1, -.2, -1), "grip"),
-    "lifted": P((.10, .62, .30), (0, .90, .35), (-.4, -.1, -1), "grip"),
-    "aside": P((.50, .55, .05), (.35, .85, .1), (-.4, -.1, -1), "grip"),
+    "above": P((-.20, .80, .10), *ONTO, KNOB_OPEN),
+    "handle": P((-.20, .86, -.05), *ONTO, KNOB),
+    "lifted": P((-.20, .78, .42), *ONTO, KNOB),
+    "over": P((.62, .60, .30), (.15, .86, -.48), (.02, -.48, -.87), KNOB),
+    "aside": P((.70, .40, -.45), (.25, .84, -.48), (.03, -.48, -.87), KNOB),
     "laugh": P((-.34, .32, .10), (-.70, .05, .72), (-.1, -1, .1), "flat"),
     "belly": P((-.38, .30, -.42), (-.95, .15, .05), (0, -1, 0), "flat"),
     "lap": P((-.14, .46, -.60), (-.50, .85, -.15), (-.1, -.1, -1), "relaxed"),
     "beside": P((.10, .20, -.80), (.1, .8, -.5), (-.2, -.1, -1), "relaxed"),
-    "clasp": P((-.42, .34, -.34), (-.90, .35, .10), (0, -.7, -.7), "cup"),
+    "clasp": P((-.10, .48, -.40), (-.82, .45, .30), (-.45, -.80, -.10), "relaxed", (.9, -.2, -.6)),
+    "inner": P((-.28, .46, -.58), (-.45, .88, -.15), (-.1, -.1, -1), "relaxed", (.15, -.3, -.9)),
 }
+
+
+def pads(n, side, f):
+    """Between the pads of the thumb and the first finger, in the world: (the middle, thumb -> finger, the way the tips point)."""
+    S.frame_set(f)
+    b = bpy.data.objects[n]
+
+    def pad(x):
+        q = b.pose.bones[f"{x}.3.{side}"]
+        return b.matrix_world @ q.head.lerp(q.tail, .72), (b.matrix_world.to_3x3() @ (q.tail - q.head)).normalized()
+
+    th, tip = pad("thumb"), pad("index")
+    ax, way = (tip[0] - th[0]).normalized(), tip[1] + th[1]
+    return (tip[0] + th[0]) / 2, ax, (way - ax * way.dot(ax)).normalized()
+
+
+def sweet(n, side, f):
+    """Where a chocolate sits: held by its faces, a little further out than the pads."""
+    m, ax, way = pads(n, side, f)
+    return m + way * .006, ax
+
+
+def knob(n, side, f):
+    S.frame_set(f)
+    b = bpy.data.objects[n]
+    return b.matrix_world @ b.pose.bones[f"hand.{side}"].matrix @ KNOB_AT
+
+
+LIPS = {}
+
+
+def lips(n, f):
+    """Where the lips meet and the way out of the mouth, carried by the head bone."""
+    S.frame_set(f)
+    a = bpy.data.objects[n]
+    if n not in LIPS:
+        me = bpy.data.objects[f"{n} face"].data
+        t = np.array([tuple(c.color) for c in me.color_attributes["tint"].data])
+        v = np.array([tuple(q.co) for q in me.vertices])
+        q = v[(t[:, 1] > .5) & (abs(v[:, 0]) < .012)]
+        LIPS[n] = Vector((0, q[:, 1].min(), (q[:, 2].min() + q[:, 2].max()) / 2))
+    m = a.matrix_world @ a.pose.bones["head"].matrix @ a.data.bones["head"].matrix_local.inverted()
+    return m @ LIPS[n], (m.to_3x3() @ Vector((0, -1, 0))).normalized()
+
+
+def touch(n, side, jobs, write, tries=7):
+    """Correct arm poses until the hand is exactly where it must be. jobs: [(pose, seconds, fn(frame) -> where it is, fn(frame) -> where it must be)];
+    write() lays the arm motion down again with the corrected poses."""
+    rig, sg, a = RIG[n], 1 if side == "L" else -1, bpy.data.objects[n]
+    A = rig.length(f"upper_arm.{side}") + rig.length(f"forearm.{side}")
+    for i in range(tries):
+        write()
+        off = [Vector(want(T(t))) - Vector(has(T(t))) for _, t, has, want in jobs]
+        if max(e.length for e in off) < .0008 or i == tries - 1:
+            break
+        for (p, t, _, _), e in zip(jobs, off):
+            S.frame_set(T(t))
+            q = (a.matrix_world @ a.pose.bones["chest"].matrix @ a.data.bones["chest"].matrix_local.inverted()).to_3x3().inverted() @ e
+            POSE[p].wrist += Vector((q.x * sg, -q.y, q.z)) / A
+    print("TOUCH", n, *(f"{p} {tuple(round(v, 2) for v in POSE[p].wrist)} {e.length * 1000:.1f}mm" for (p, *_), e in zip(jobs, off)), sep="  ")
+
+
+def fingers(n, side, a, b, shape):
+    overlay(RIG[n], T(a), T(b), lambda f: finger_basis(shape, side), 4, 0)
 
 
 def place(n, x, y, deg, t, z=0.0, k=1):
@@ -108,7 +186,13 @@ def stand(n, x, y, deg, a, b, energy=.5, z=0.0, k=1):
 
 def go(n, x0, y0, x1, y1, a, speed, style="natural", k=1, **tweak):
     place(n, x0, y0, 0, a, 0, k)
-    return K.walk_to(character=n, to=list(O(k, x1, y1)[:2]), start=T(a), style=style, speed=speed, tweak=tweak or None)["end"]
+    end = K.walk_to(character=n, to=list(O(k, x1, y1)[:2]), start=T(a), style=style, speed=speed, tweak=tweak or None)["end"]
+    rig, wide = RIG[n], {}
+    for s, sg in (("L", 1), ("R", -1)):  # the arms swing clear of wide trousers
+        u = f"upper_arm.{s}"
+        wide[u] = max((rot("z", v) for v in (9, -9)), key=lambda q: rig.delta(u, q, Quaternion()).__matmul__(rig.dir(u)).x * sg)
+    overlay(rig, T(a), end, lambda f: wide, 0, 6, additive=True)
+    return end
 
 
 def arms(n, keys, sides="LR", out=6, lead=5):
@@ -188,17 +272,22 @@ z0 = lambda x, y: float(set_.path.z(x, y))  # noqa: E731
 # ================================================================ the last hour of 2026
 place(HIM, 30, 30, 180, 0)
 K.idle(character=HIM, start=1, end=T(41), energy=.4)
-go(KANXI, .02, 9.35, .02, 6.62, 0, .95, k=0)
+arms(HIM, [(30.5, "down"), (40, "down")], out=1, lead=0)
+go(KANXI, .02, 9.20, .02, 6.46, 0, .95, k=0)
 cam("ground", 0, 0, 3.5, [(0, (.17, 5.60, .085), (.03, 6.2, .11)), (3.5, (.15, 5.62, .085), (.03, 6.2, .13))], 38, KANXI, .8, "Button red", 5, breath=.3)
 K.light_add(type="AREA", name="Red light", location=list(O(0, -.30, 5.95, .42)), look_at=list(O(0, .02, 6.05, .02)), energy=1.3, size=.16, color="#ffc9a8")
 curve(bpy.data.objects["Red light"].data, "energy", [(1, 1.3), (T(4.2), 1.3), (T(5.2), .2), (T(10), 0)], "LINEAR")
-stand(KANXI, .02, 6.52, 0, 3.5, 10, .3, k=0)
+stand(KANXI, .02, 6.36, 0, 3.5, 10, .3, k=0)
 K.body_action(character=KANXI, action="pick_up", start=T(3.6), target="Button red")
-arms(KANXI, [(5.2, "study"), (6.6, "study"), (7.4, "study"), (10, "study")], "R", out=1, lead=9)
+arms(KANXI, [(3.6, "down"), (4.3, "knee"), (4.75, "knee"), (5.5, "down"), (10, "down")], "L", out=1, lead=4)
+red.scale = (.75,) * 3
+body(KANXI, 3.6, 5.5, [(3.6, 0), (4.4, 26), (4.7, 26), (5.5, 0)], out=1)
+touch(KANXI, "R", [("reach", 4.55, lambda f: sweet(KANXI, "R", f)[0], lambda f: Vector(red.location) + Vector((0, 0, .004)))],
+      lambda: arms(KANXI, [(3.6, "down"), (3.98, "pass"), (4.38, "reach"), (4.62, "reach"), (5.35, "study"), (6.6, "study"), (7.4, "study"), (10, "study")], "R", out=1, lead=4))
 face(KANXI, "wonder", 3.5, .4, 1)
 face(KANXI, "thinking", 5.3, .5)
 face(KANXI, "happy", 6.1, .7, 10)
-cam("pick", 0, 3.5, 7, [(3.5, (.62, 4.70, .62), (.02, 6.35, .72)), (4.5, (.62, 4.70, .62), (.02, 6.35, .66)), (6.0, (.50, 4.95, 1.28), (.0, 6.45, 1.26)), (7, (.47, 5.0, 1.30), (0, 6.45, 1.28))], 42, KANXI, 1.5, "Kanxi face", 4)
+cam("pick", 0, 3.5, 7, [(3.5, (.62, 4.70, .62), (.02, 6.35, .72)), (4.5, (.60, 4.58, .60), (.04, 6.20, .43)), (6.0, (.50, 4.95, 1.28), (.0, 6.45, 1.26)), (7, (.47, 5.0, 1.30), (0, 6.45, 1.28))], 42, KANXI, 1.5, "Kanxi face", 4)
 cam("trail", 0, 7, 10, [(7, (.52, 7.75, 1.72), (-.05, 2.6, .55)), (10, (.44, 7.45, 1.66), (-.05, 1.8, .60))], 32, KANXI, 1.2)
 look(KANXI, "Button red", 3.6, 6.9)
 look(KANXI, (.16, 4.9, 0), 7.3, 8.1, 0)
@@ -215,19 +304,29 @@ look(KANXI, (-1.1, 0, .7), 12.2, 13.6, 0)
 say("b", None, 10.75, "tender")
 
 go(KANXI, .05, .4, 0, -4.4, 15.5, .98, k=0, arm=16)
+fingers(KANXI, "R", 10, 20, SWEET)  # it stays in her fingers all the way
 face(KANXI, "wonder", 15.5, .6, 1)
 cam("small", 0, 15.5, 20, [(15.5, (.85, -8.9, 2.55), (-.05, -.6, 1.35)), (20, (.80, -8.5, 2.15), (-.05, -1.4, 1.35))], 27, KANXI, .6)
 
 SX, SY = 0, -3.05
 stand(KANXI, SX, SY, 0, 20, 24, .5, k=0)
-arms(KANXI, [(20, "study"), (20.35, "study"), (20.85, "mouth"), (21.15, "mouth"), (21.7, "down"), (23.9, "down")], "R", out=1, lead=0)
+BITE = 21.0  # it touches her lips
+
+
+def at_lips(gap):
+    return lambda f: (lambda p, d: p + d * gap)(*lips(KANXI, f))
+
+
+touch(KANXI, "R", [("near", 20.8, lambda f: sweet(KANXI, "R", f)[0], at_lips(.060)), ("mouth", BITE, lambda f: sweet(KANXI, "R", f)[0], at_lips(.014))],
+      lambda: arms(KANXI, [(20, "study"), (20.3, "study"), (20.8, "near"), (BITE, "mouth"), (BITE + .17, "mouth"), (21.4, "near"), (22.0, "down"), (23.9, "down")], "R", out=1, lead=0))
 arms(KANXI, [(20, "keep"), (22.3, "keep"), (22.95, "pocket"), (23.9, "pocket")], "L", out=1, lead=0)
 face(KANXI, "happy", 20, .5, 1)
 face(KANXI, "surprised", 20.7, .35, 4)
 face(KANXI, "happy", 21.1, .9, 5)
 face(KANXI, "mischief", 22.0, .9, 6)
-chew = np.zeros(T(22.0) - T(21.1))
-chew[:] = .10 * np.clip(np.sin(np.arange(len(chew)) * .95), 0, 1)
+q = np.arange(T(20.55), T(23.4)) / FPS - 1 / FPS  # the jaw: opens for it, closes on it, then chews with closed lips
+jaw = np.interp(q, [20.55, 20.92, BITE + .10, BITE + .25], [0, .42, .42, 0])
+jaw += np.where(q > 21.45, np.clip(np.sin((q - 21.45) * math.tau * 2.1), 0, 1) * np.interp(q, [21.45, 21.7, 22.7, 23.3], [.05, .085, .07, 0]), 0)
 cam("eat", 0, 20, 24, [(20, (.42, -4.75, 1.34), (.0, SY, 1.25)), (24, (.36, -4.6, 1.34), (.0, SY, 1.25))], 44, KANXI, 1.05, "Kanxi face", 3.2)
 look(KANXI, (-2.4, -4.2, 1.3), 21.9, 22.4, 0)
 look(KANXI, (2.4, -4.2, 1.3), 22.5, 23.1, 0)
@@ -272,7 +371,7 @@ look(KANXI, (1.2, -9, 5), 36, 37.6)
 look(KANXI, (-4, -1, 2.2), 37.8, 40)
 
 TX, TY = C.TABLE
-HY = TY - .72
+HY = TY - .62
 stand(HIM, TX, HY, 180, 40, 60, .5)
 arms(HIM, [(40, "down"), (41.6, "down"), (42.3, "collar"), (43.4, "collar"), (44.2, "down"), (45, "down")], out=1, lead=0)
 face(HIM, "thinking", 40, .5, 1)
@@ -282,24 +381,48 @@ look(HIM, (1.5, -8, 3), 40, 41.4)
 look(HIM, (TX, TY, TOP := C.TOP), 41.6, 43.3)
 
 stand(KANXI, TX + .10, TY + .86, 0, 45, 60, .5)
-arms(KANXI, [(45, "clasp"), (51.8, "clasp"), (52.3, "laugh"), (54, "laugh"), (56.6, "laugh"), (59, "laugh"), (60, "belly")], "L", out=1, lead=0)
-arms(KANXI, [(45, "clasp"), (52, "clasp"), (56.5, "belly"), (60, "belly")], "R", out=1, lead=0)
+arms(KANXI, [(45, "clasp"), (51.8, "clasp"), (52.3, "laugh"), (54, "laugh"), (56.6, "laugh"), (60, "laugh")], "L", out=1, lead=0)
+arms(KANXI, [(45, "clasp"), (52, "clasp"), (56.5, "hug"), (60, "hug")], "R", out=1, lead=0)
 face(KANXI, "tender", 45, .7, 1)
 look(KANXI, HIM, 45, 51.4)
 look(HIM, KANXI, 45.1, 46.9)
 face(HIM, "happy", 45.1, .8, 6)
-cam("proud", 1, 45, 51, [(45, (-.72, 2.55, 1.40), (TX, HY, 1.33)), (51, (-.80, 2.35, 1.40), (TX, HY, 1.33))], 46, HIM, 1.0, "Him face", 3.2, breath=.6)
+cam("proud", 1, 45, 51, [(45, (-.36, 2.42, 1.47), (TX, HY, 1.33)), (51, (-.44, 2.24, 1.47), (TX, HY, 1.33))], 44, HIM, 1.0, "Him face", 3.2, breath=.6)
 say("c", HIM, 45.5, "happy")
 arms(HIM, [(45, "down"), (46.4, "down"), (47.0, "show"), (48.6, "show"), (49.3, "down"), (51, "down")], "L", out=1, lead=0)
-arms(HIM, [(45, "down"), (49.4, "down"), (49.9, "me"), (50.7, "me"), (51.2, "handle"), (51.5, "handle"), (52.3, "lifted"), (53.0, "lifted"), (54.2, "aside"), (60, "aside")], "R", out=1, lead=0)
+OPEN = 51.55
+body(HIM, 50.8, 53.8, [(50.8, 0), (51.4, 23), (52.5, 20), (53.6, 0), (53.8, 0)], out=1)  # he leans over the table to reach it
+KNOB_Z = TOP + .435
+
+
+def lift():
+    arms(HIM, [(45, "down"), (49.4, "down"), (49.9, "me"), (50.6, "me"), (51.12, "above"), (51.40, "handle"), (OPEN, "handle")], "R", out=1, lead=0)
+    ks = [(T(OPEN), "handle"), (T(52.32), "lifted"), (T(52.42), "lifted"), (T(53.0), "over"), (T(53.8), "aside"), (T(60) + 1, "aside")]
+
+    def path(f):  # no swing of the arm here: the cover goes straight up first
+        i = next((i for i in range(len(ks) - 1) if f <= ks[i + 1][0]), len(ks) - 2)
+        a, b = POSE[ks[i][1]], POSE[ks[i + 1][1]]
+        t = ease(min(1, max(0, (f - ks[i][0]) / (ks[i + 1][0] - ks[i][0]))))
+        w = a.wrist.lerp(b.wrist, t)
+        if i in (0, 2):  # up before it comes towards him, and out to the side before it goes down
+            via = Vector((a.wrist.x, a.wrist.y, b.wrist.z)) if i == 0 else Vector((b.wrist.x, b.wrist.y, a.wrist.z))
+            w = a.wrist.lerp(via, t).lerp(via.lerp(b.wrist, t), t)
+        return arm_basis(RIG[HIM], "R", ArmPose(w, a.fingers.lerp(b.fingers, t), a.palm.lerp(b.palm, t), KNOB, a.elbow.lerp(b.elbow, t)), KNOB)
+
+    overlay(RIG[HIM], T(OPEN), T(60) + 1, path, 0, 1)
+
+
+touch(HIM, "R", [(p, t, lambda f: knob(HIM, "R", f), lambda f, at=at: Vector(O(1, *at))) for p, t, at in (
+    ("above", 51.12, (TX + .01, TY - .03, KNOB_Z + .075)), ("handle", OPEN, (TX, TY, KNOB_Z)), ("lifted", 52.38, (TX, TY - .12, KNOB_Z + .37)),
+    ("over", 53.0, (TX + .58, TY - .70, KNOB_Z + .02)), ("aside", 55.5, (TX + .60, TY - .70, KNOB_Z - .22)))], lift)
 look(HIM, (1.2, -8, 2.5), 47.9, 49.1)
 look(HIM, KANXI, 49.3, 51)
-look(HIM, (TX, TY, 1.2), 51.1, 52.4)
+look(HIM, (TX, TY, KNOB_Z), 51.05, 51.7)
+look(HIM, (TX, TY, KNOB_Z + .34), 51.75, 52.5)
 look(HIM, (TX + .42, TY + .80, 1.34), 52.6, 60)
 arms(HIM, [(51, "down"), (57.8, "down"), (58.5, "belly"), (60, "belly")], "L", out=1, lead=0)
 
 cam("cover", 1, 51, 54, [(51, (1.35, 1.75, 1.46), (TX, TY, 1.13)), (54, (1.10, 1.70, 1.42), (TX, TY, 1.13))], 33, KANXI, .9)
-OPEN = 51.55
 face(HIM, "mischief", 51, .8, 4)
 face(HIM, "joy", 52.2, .7, 8)
 face(KANXI, "surprised", 51.9, .9, 4)
@@ -319,13 +442,14 @@ cam("both", 1, 58.6, 60, [(58.6, (.85, 1.62, 1.42), (TX, TY + .05, 1.22)), (60, 
 
 # ================================================================ the bench
 BX, BY = C.BENCH
-FEET, HX, GX = BY - .40, BX - .23, BX + .23
+FEET, HX, GX = BY - .40, BX - .27, BX + .27
 for n, x, d in ((HIM, HX, 0), (KANXI, GX, .25)):
     place(n, x, FEET, 0, 60)
     K.body_action(character=n, action="sit", start=T(60) + int(d * FPS), seat_height=C.SEAT)
     K.idle(character=n, start=T(61.9), end=END + 4, energy=.35)
-arms(HIM, [(60, "down"), (61.4, "lap"), (90.2, "lap")], out=1, lead=0)
-arms(KANXI, [(60, "down"), (61.7, "lap"), (90.2, "lap")], out=1, lead=0)
+for n, inner, t in ((HIM, "L", 61.4), (KANXI, "R", 61.7)):  # the arms between them stay close to their own laps
+    arms(n, [(60, "ready"), (61, "ready"), (t + .3, "inner"), (90.2, "inner")], inner, out=1, lead=0)
+    arms(n, [(60, "ready"), (61, "ready"), (t + .3, "lap"), (90.2, "lap")], "LR".replace(inner, ""), out=1, lead=0)
 face(HIM, "happy", 60, .5, 1)
 face(KANXI, "happy", 60, .7, 1)
 face(KANXI, "tender", 63, .7, 14)
@@ -362,6 +486,7 @@ say("e", HIM, 80.2, "tender")
 say("s", KANXI, 83.25, "happy")
 K.body_action(character=KANXI, action="nod", start=T(83.2))
 face(KANXI, "tender", 84.6, 1.0, 10)
+place(KANXI, GX - .09, FEET, 0, 85.5)  # nobody sees her move closer: it happens on the cut
 LEAN = [(84.3, 0), (85.5, 1), (90, 1)]
 SIDE = 1
 body(KANXI, 84.3, 90.2, [(t, SIDE * 17 * v) for t, v in LEAN], ("spine", "chest"), "z", 6, 1)
@@ -374,42 +499,45 @@ face(KANXI, "tender", 85.6, 1, 4)
 
 # ---------------------------------------------------------------- things they touch
 
-def pinch(n, side, f):
-    """The point between thumb and first finger."""
-    S.frame_set(f)
-    b = bpy.data.objects[n]
-    return b.matrix_world @ ((b.pose.bones[f"index.3.{side}"].tail + b.pose.bones[f"thumb.3.{side}"].tail) / 2)
+def carry(o, n, side, a, b, blend=.15, bite=None):
+    """The sweet rides between the fingertips, turned as they hold it. bite: when it goes from the lips into the mouth."""
+    lay, was, fr, last = Vector(o.location), o.rotation_euler.to_quaternion(), list(range(T(a), T(b) + 1)), None
+    pos, turns, up, sign = [tuple(lay)], [tuple(o.rotation_euler)], was @ Vector((0, 0, 1)), None
+    for f in fr:
+        k = min(1, (f - fr[0] + 1) / max(1, blend * FPS))
+        p, ax = sweet(n, side, f)
+        sign = sign or (1 if ax.dot(up) > 0 else -1)
+        q = was.slerp(up.rotation_difference(ax * sign) @ was, k)
+        if bite and f > T(bite):
+            at, out_ = lips(n, f)
+            p = p.lerp(at - out_ * .024, min(1, (f - T(bite)) / 3))
+        last = q.to_euler("XYZ", last) if last else q.to_euler()
+        pos.append(tuple(lay.lerp(p, k)))
+        turns.append(tuple(last))
+    write_curves(o, "location", [fr[0] - 1, *fr], np.array(pos))
+    write_curves(o, "rotation_euler", [fr[0] - 1, *fr], np.array(turns))
 
 
-def carry(o, n, side, a, b, blend=.15):
-    lay, fr = Vector(o.location), list(range(T(a), T(b) + 1))
-    pos = [tuple(lay.lerp(pinch(n, side, f), min(1, (f - fr[0] + 1) / max(1, blend * FPS)))) for f in fr]
-    write_curves(o, "location", [fr[0] - 1, *fr], np.array([tuple(lay), *pos]))
-
-
-carry(red, KANXI, "R", 4.6, 21.1)
+carry(red, KANXI, "R", 4.58, BITE + .2, bite=BITE + .04)
 carry(blue, KANXI, "L", 20, 23.4, .01)
 for o in set_.buttons[1:]:  # bigger on the ground, so the trail can be read from far away
-    curve(o, "scale", [(1, (1.7,) * 3), (T(20) - 1, (1.7,) * 3), (T(20), (1 if o is blue else 1.7,) * 3)], "CONSTANT")
+    curve(o, "scale", [(1, (1.7,) * 3), (T(20) - 1, (1.7,) * 3), (T(20), (.75 if o is blue else 1.7,) * 3)], "CONSTANT")
 glow(red, [(1, .10), (T(4.4), .10), (T(5.2), .07), (T(21), .07)])
 for i, o in enumerate(set_.buttons[1:]):
     f = T((7.45, 8.0)[i] if i < 2 else 8.45 + .13 * (i - 2))
     after = [(T(20) - 1, .75), (T(20), .07)] if o is blue else [(END, .75)]
     glow(o, [(1, 0), (f - 1, 0), (f + 3, 1.4), (f + 12, .75), *after])
 hide = lambda o, f: [(setattr(o, "hide_render", v), o.keyframe_insert("hide_render", frame=q)) for q, v in ((1, False), (f, True))]  # noqa: E731
-hide(red, T(21.05))
+hide(red, T(BITE + .17))
 hide(blue, T(23.0))
 
 # the cover goes with his hand; the table sits where his hand can reach it
-S.frame_set(T(OPEN))
-grip, rest = hand(HIM, "R", T(OPEN)), Vector(O(1, TX, TY, C.TOP))
-fr, pos = list(range(T(OPEN), T(60) + 1)), []
-gap = rest - grip
-for f in fr:
-    pos.append(tuple(hand(HIM, "R", f) + gap * (1 - .9 * ease(min(1, (f - fr[0]) / 14))) + Vector((0, 0, -.40)) * ease(min(1, (f - fr[0]) / 14)) * .98))
+rest, fr = Vector(O(1, TX, TY, C.TOP)), list(range(T(OPEN), T(60) + 1))
+grip = rest - knob(HIM, "R", T(OPEN))
+pos = [tuple(knob(HIM, "R", f) + grip) for f in fr]
 pos[-1] = O(1, -3.95, -.55, 1.14)  # by the time they sit it is on the counter
 write_curves(set_.dome, "location", [1, *fr], np.array([tuple(rest), *pos]))
-print("GRIP", tuple(round(v, 3) for v in gap))
+print("GRIP: the fingers miss the knob by", round((grip + Vector((0, 0, .435))).length * 1000, 1), "mm")
 
 # lamps that wake as she passes
 passing = []
@@ -439,6 +567,10 @@ for n, ks in (("same", [(1, 0), (T(75.3), 0), (T(76.4), .85), (T(83), .85), (T(8
               ("seven", [(1, 0), (T(NEW), 0), (T(NEW) + 9, 1), (END, 1)])):
     o, m_ = set_.year[n]
     C.power(m_, ks)
+written = set_.name_in_lights()  # her real name, which also means memory
+for i, o in enumerate(written):
+    t0 = NEW + .05 + .10 * i
+    curve(o.data.shape_keys, 'key_blocks["Word"].value', [(1, 0), (T(t0), 0), (T(t0 + .75), 1), (END, 1)])
 at = Vector(set_.year["seven"][0].location)
 curve(set_.year["seven"][0], "location", [(1, tuple(at + Vector((0, 0, -.5)))), (T(NEW), tuple(at + Vector((0, 0, -.5)))), (T(NEW) + 14, tuple(at))])
 curve(set_.year["six"][0], "location", [(1, tuple(at)), (T(NEW) - 6, tuple(at)), (T(NEW) + 8, tuple(at + Vector((0, 0, .6))))])
@@ -504,9 +636,10 @@ only(leaves, [(28, 31)])
 only([g_ for g_ in (bpy.data.objects["Gleam"], bpy.data.objects["Beyond"], bpy.data.objects["Beyond warm"])], [(23.9, 28)])
 only([set_.path.empty, *set_.buttons[3:], yellow, *[x for q_ in set_.lamps for x in q_[:2]]], [(0, 28)])
 only([set_.glade.empty], [(28, 91)])
+only(written, [(75, 80)])
 kit.fog.keys(mood, bg)
 for m in bpy.data.materials:
-    if not (m.get("nofog") or m.name.startswith(("Spark", "Fireflies", "String bulbs", "Candle flame", "Beam", "Kanxi eye", "Him eye"))):
+    if not (m.get("nofog") or m.name.startswith(("Spark", "Fireflies", "Name lights", "String bulbs", "Candle flame", "Beam", "Kanxi eye", "Him eye"))):
         kit.fog.wrap(m)
 
 for j, n in enumerate((KANXI, HIM)):  # blinks: chosen for the whole film, never on a cut
@@ -518,7 +651,7 @@ for j, n in enumerate((KANXI, HIM)):  # blinks: chosen for the whole film, never
     if n == KANXI:  # eyes closed, resting on his shoulder
         blink[T(84.95): T(85.5)] = np.minimum(1, np.arange(T(85.5) - T(84.95)) / 8)
     face_write(bpy.data.objects[n], 1, {f"blink.{s}": blink[1:END + 1] for s in "LR"}, 0)
-face_write(bpy.data.objects[KANXI], T(21.1), {"jaw_open": chew}, 2)
+face_write(bpy.data.objects[KANXI], T(20.55), {"jaw_open": jaw}, 2)
 K.spring_bones(character=KANXI, start=1, end=END)
 
 K.comp_effect(effect="bloom", amount=.62, size=.6)
@@ -531,6 +664,6 @@ marks["END"], marks["open"], marks["new"] = END, T(OPEN), T(NEW)
 (OUT / "marks.json").write_text(json.dumps(marks))
 if "stage" in sys.argv:
     bpy.ops.file.pack_all()
-    K.project_save(path=str(OUT / "stage.blend"))
+    K.project_save(path=str(OUT / next((a for a in sys.argv if a.endswith(".blend")), "stage.blend")))
 else:
     cut.finish(K, S, OUT, marks, FPS, VO, sys.argv)

@@ -10,7 +10,9 @@ from .materials import ensure, principled
 from .surfaces import texture_maps
 
 # how large one repeat is in metres, how deep it looks, how much light the loose fibres catch, how strongly the cloth creases
-FABRICS = {"cable_knit": (.10, 1.5, .30, .25), "rib_knit": (.05, 1.4, .30, .1), "jersey": (.05, .8, .12, .9), "denim": (.05, 1.0, .10, .8), "wool_check": (.10, .9, .16, .7), "herringbone": (.05, 1.1, .16, .8)}
+FABRICS = {"cable_knit": (.10, 1.5, .30, .25), "rib_knit": (.05, 1.4, .30, .1), "jersey": (.05, .8, .12, .9), "denim": (.05, 1.0, .10, .8), "wool_check": (.10, .9, .16, .7), "herringbone": (.05, 1.1, .16, .8),
+           "fine_knit": (.026, 1.0, .22, .55), "nylon": (.03, .35, .03, 1.5), "twill": (.03, .5, .08, .8)}
+MADE_AS = {"fine_knit": "rib_knit", "nylon": "denim", "twill": "denim"}  # the same pattern, finer
 
 
 def lay(o, v, charts, extra=None):
@@ -24,9 +26,9 @@ def lay(o, v, charts, extra=None):
     me.polygons.foreach_get("loop_total", tot)
     face = np.repeat(np.arange(len(tot)), tot)
     uv, seam, done = np.zeros((len(lp), 2)), np.zeros(len(v)), np.zeros(len(tot), bool)
-    for mask, line in charts:
+    for i, (mask, line) in enumerate(charts):
         a, along, r, *sewn = line(v)
-        mine = ~done & (np.bincount(face, mask[lp], len(tot)) * 2 > tot)
+        mine = ~done & (np.bincount(face, mask[lp], len(tot)) * 2 > tot) if i < len(charts) - 1 else ~done
         done |= mine
         on = mine[face]
         ring = max(.1, round(float(np.median(r[mask])) * math.tau / .1) * .1) if mask.any() else .1  # whole repeats round the body
@@ -46,7 +48,7 @@ def lay(o, v, charts, extra=None):
 def shades(base, kind):
     """The two thread colours a fabric is made of, as hex."""
     c = np.array(rgba(base, linear=False)[:3])
-    lo, hi = {"cable_knit": (.50, 1.22), "rib_knit": (.50, 1.22), "jersey": (.86, 1.02), "denim": (.80, 1.04), "wool_check": (.62, 1.30), "herringbone": (.70, 1.55)}[kind]
+    lo, hi = {"cable_knit": (.50, 1.22), "rib_knit": (.50, 1.22), "jersey": (.86, 1.02), "denim": (.80, 1.04), "wool_check": (.62, 1.30), "herringbone": (.70, 1.55), "fine_knit": (.60, 1.12), "nylon": (.85, 1.25), "twill": (.90, 1.02)}[kind]
     return ["#" + "".join(f"{int(255 * x):02x}" for x in np.clip(c * k + a, 0, 1)) for k, a in ((lo, 0), (hi, .012))]
 
 
@@ -83,7 +85,7 @@ def weave(nt, kind, base, b, band=None, seams=False):
     coord = N("ShaderNodeTexCoord").outputs["UV"]
 
     def maps(k):
-        m, mp, out = texture_maps(k, colors=shades(base, k))["maps"], N("ShaderNodeMapping"), {}
+        m, mp, out = texture_maps(MADE_AS.get(k, k), colors=shades(base, k))["maps"], N("ShaderNodeMapping"), {}
         mp.inputs["Scale"].default_value = (1 / FABRICS[k][0],) * 3
         L(coord, mp.inputs[0])
         for q in ("color", "normal", "roughness"):
@@ -150,6 +152,12 @@ def weave(nt, kind, base, b, band=None, seams=False):
         normal = bp.outputs[0]
     L(normal, b.inputs["Normal"])
     b.inputs["Sheen Weight"].default_value, b.inputs["Sheen Roughness"].default_value, b.inputs["Specular IOR Level"].default_value = fuzz, .45, .22
+    if kind == "nylon":  # a smooth shell that catches the light along every fold
+        rough = N("ShaderNodeMath")
+        rough.operation, rough.inputs[1].default_value = "MULTIPLY", .82
+        L(t["roughness"], rough.inputs[0])
+        L(rough.outputs[0], b.inputs["Roughness"])
+        b.inputs["Specular IOR Level"].default_value = .34
     b.inputs["Sheen Tint"].default_value = (*np.minimum(np.array(rgba(base)[:3]) * 1.5 + .06, 1), 1)
     return b
 

@@ -227,7 +227,7 @@ def whorl_flow(d, swirl=.9):
 
 # ---- styles
 
-def hair(head: Head, style: str, rng, *, length=1.0, volume=1.0, recede=0.0, density=1.0, body=()) -> Groom:
+def hair(head: Head, style: str, rng, *, length=1.0, volume=1.0, recede=0.0, density=1.0, body=(), tuck=0) -> Groom:
     if style not in STYLES:
         raise ValueError(f"hair is one of {', '.join(STYLES)}")
     g = Groom()
@@ -235,7 +235,7 @@ def hair(head: Head, style: str, rng, *, length=1.0, volume=1.0, recede=0.0, den
         return g
     skull = Skull(head)
     {"short": _short, "curly": _curly, "bob": _loose, "long": _loose, "bun": _tied, "pigtails": _tied}[style](
-        g, skull, style, rng, length, volume, recede, density, list(body))
+        g, skull, style, rng, length, volume, recede, density, list(body), **({"tuck": tuck} if style == "long" else {}))
     _under(g, skull, style, rng, recede, density)
     return g
 
@@ -248,7 +248,7 @@ def _under(g, skull, style, rng, recede, density):
     def parting(y):
         return px * smooth(.5, -.3, y)
 
-    d, _, _, edge = scalp_roots(rng, int(6400 * density), recede, part=parting if loose else None)
+    d, _, _, edge = scalp_roots(rng, int((6400 if loose else 11000) * density), recede, part=parting if loose else None)
     side = np.where(d[:, :1] > parting(d[:, 1:2]) + rng.normal(0, .022, (len(d), 1)), 1.0, -1.0) * np.array([1.0, 0, 0])
 
     def flow(q, p, k):
@@ -302,7 +302,7 @@ def _curly(g, skull, style, rng, length, volume, recede, density, body):
     _add(g, p, rng, own, layer, edge)
 
 
-def _loose(g, skull, style, rng, length, volume, recede, density, body):
+def _loose(g, skull, style, rng, length, volume, recede, density, body, tuck=0):
     """Falls from a side parting: bob to the jaw with a fringe, long over the shoulders."""
     bob = style == "bob"
     part_x = .10 if bob else .13
@@ -316,7 +316,7 @@ def _loose(g, skull, style, rng, length, volume, recede, density, body):
     side = np.where(d[:, 0] > parting(d[:, 1]) + rng.normal(0, .006 if bob else .020, len(d)), 1.0, -1.0)
     fringe = bob & (np.abs(az) < .85) & (el > .72)
     side3 = side[:, None] * np.array([1.0, 0, 0])
-    limit = 1.02 if bob else .98
+    limit = np.where((side == tuck) | (abs(tuck) == 2), 1.90, 1.02 if bob else .98)  # tucked hair passes behind the ear
 
     def flow(q, p, k):
         a = np.abs(np.arctan2(q[:, 0], -q[:, 1]))
@@ -589,7 +589,7 @@ def shade(head: Head, part: Part, *, style="short", beard_style="", recede=0.0, 
     # hairline() speaks in the head's own angles; the difference is small on the scalp
     s = np.zeros(len(v))
     if style != "bald":
-        s = .985 * smooth(-.02, .09, el - hairline(az, recede) - .01)
+        s = .985 * smooth(-.02, .09 if style in ("bob", "long", "bun", "pigtails") else .035, el - hairline(az, recede) - .01)
     if beard_style:
         dens = beard_zone(head, v, az, "beard" if beard_style == "stubble" else beard_style)[0] * (v[:, 1] < .15)
         s = np.maximum(s, dens * {"stubble": .42, "trimmed": .55}.get(beard_style, .72))

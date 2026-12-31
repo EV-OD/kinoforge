@@ -54,3 +54,18 @@ def test_unknown_fabric_is_refused(kf):
 def test_fabric_maps(kf, kind, tmp_path):
     r = kf.texture_maps(kind=kind, size=256, folder=str(tmp_path))
     assert r["seamless"] and {"color", "normal", "height", "roughness"} <= set(r["maps"])
+
+
+def test_cardigan_puffer_and_accessories(kf):
+    import bpy
+
+    kf.character_stylized(name="Ann", hair="long", outfit="cardigan", fabrics={"top": "fine_knit", "bottom": "twill"}, extras=["wide", "earrings", "tucked", "plaid_scarf", "loafers"])
+    kf.character_stylized(name="Bo", outfit="puffer", fabrics={"top": "nylon"}, extras=["trimmed"], location=[1, 0, 0])
+    for n in ("Ann cuffs", "Ann earrings", "Ann scarf", "Ann trims", "Bo trims", "Bo beard"):
+        assert n in bpy.data.objects, n
+    top = bpy.data.objects["Ann top"].data
+    seen = [top.vertices[i].co.z for i, a in enumerate(top.attributes["open_front"].data) if a.value > 0]
+    assert seen and min(seen) > .75 * 1.72 * .8  # the ribbed top shows only in the V at the neck
+    wrist = bpy.data.objects["Ann"].data.bones["hand.L"].head_local
+    arm = bpy.data.objects["Ann arm.L"].data
+    assert max((v.co - wrist).length for v in arm.vertices) < .35  # no arm left inside the sleeve to poke through

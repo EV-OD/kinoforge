@@ -157,6 +157,10 @@ class Head:
         d -= .016 * nl * gauss((ax - w * .62) / .012, (z - NOSE_Z + .030) / .010)  # nostrils
         d += .020 * nl * gauss(x / (w * 1.0)) * smooth(ez + .07, ez - .06, z) * smooth(NOSE_Z - .03, NOSE_Z, z)
         d += .026 * nl * gauss((ax - w * 1.05) / .020, (z - NOSE_Z + .010) / .022)
+        grown = np.clip((.30 - rnd) / .14, 0, 1)  # a grown face has bones: wings of the nose, cheekbones, a jaw line, a set brow
+        d += grown * (.012 * gauss((ax - w * .98) / .013, (z - NOSE_Z + .008) / .016) - .011 * gauss((ax - w * 1.62) / .011, (z - NOSE_Z + .002) / .026))
+        d += grown * (.013 * gauss((ax - .225) / .060, (z - .365) / .035) - .012 * gauss((ax - .225) / .055, (z - .235) / .050))
+        d -= grown * .008 * gauss((ax - .062) / .022, (z - ez - .015) / .035)  # inner corners sit deeper than the bridge
         d += .022 * gauss(x / .15, (z - MOUTH_Z) / .10)  # muzzle
         d -= .007 * gauss(x / .012, (z - (NOSE_Z + MOUTH_Z) / 2 - .012) / .030)  # philtrum
         d += .034 * p["chin"] * gauss(x / .085, (z - .075) / .050)
@@ -375,6 +379,9 @@ class Head:
         lips[nskin:nskin + n] = 1
         w = .040 * p["nose_width"]
         dark = .75 * gauss((abs(x) - w * .62) / .011, (z - NOSE_Z + .030) / .008) + .16 * gauss((abs(x) - p["eye_spacing"]) / .13, (z - p["eye_height"]) / .09)
+        lid = np.hypot((abs(x) - p["eye_spacing"]) / 1.10, z - p["eye_height"]) / p["eye_size"]  # the fold above the eye, the soft hollow under it
+        dark += .34 * gauss((lid - 1.12) / .10) * smooth(0, .5 * p["eye_size"], z - p["eye_height"]) + .13 * gauss((lid - 1.35) / .22) * smooth(0, -.6 * p["eye_size"], z - p["eye_height"])
+        dark += .10 * gauss((abs(x) - w * 1.5) / .016, (z - NOSE_Z + .004) / .030)  # beside the nostrils
         dark += .18 * gauss(x / .07, (z - MOUTH_Z + .062) / .012)
         dark[nskin:] = 0
         tint = np.stack([blush * front, lips * front, dark * front, np.ones(len(v))], -1)
@@ -496,8 +503,8 @@ class Head:
         """Upper and lower rows and a tongue. Materials: 4 teeth, 5 tongue."""
         mw = self.p["mouth_width"]
         u = np.linspace(-1, 1, 25)
-        x = u * mw * .92
-        y = self.at(0, MOUTH_Z)[1] + .030 + .10 * u ** 2
+        x = u * mw * .90
+        y = self.at(0, MOUTH_Z)[1] + .034 + .10 * (mw / .105) ** 2 * .72 * u ** 2
         out = []
         for z, h, low in ((MOUTH_Z + .010, .013, False), (MOUTH_Z - .020, .011, True)):
             pts = np.stack([x, y + (.007 if low else 0), np.full_like(x, z)], -1)
